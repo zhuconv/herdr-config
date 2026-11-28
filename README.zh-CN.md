@@ -65,8 +65,9 @@
 | 功能 | 作用与体验 |
 |---|---|
 | **Claude 会话级 / 整机账号切换** | `/auth <别名>` 仅切换当前会话及其 Subagent 使用的 `cswap` 账号（不影响同机其他会话）；`/auth-all <别名>` 切换整机；`~/.claude/mods/accounts/signin` 一键补登缺失或过期账号（账号表存于仓库外的 `~/.config/claude-accounts/accounts.json`）。 |
-| **三端共用 Artifact 空间（`Yours`）** | Claude（所有 `/auth` 账号）、Codex 与 `agy` 通过 `~/.config/artifact-site`（不进仓库，`--remote` 以 `0600` 同步）读写同一个 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 作品库，同时禁用 Claude 内置的官方 `Artifact` 工具，换号不再丢失页面写权限。三个 agent 都照内置工具的做法发布：做完的、给别人看的东西，以及本来就是拿来看、拿来用的东西，不等你开口就发成私有页面并给出链接（规则照内置工具的发布策略，用我们自己的话写）。Claude Code 自带的 `artifact-design`、`artifact-diagramming` 两个 skill 改成了 Yours 版、名字不变，所以在 Claude Code 里顶替自带的那两个，Codex 和 `agy` 也用得上；只服务 claude.ai 的 `artifact-capabilities` 关掉。配套 `artifact-md` 将 Markdown（GFM、提示框、Mermaid、KaTeX、代码高亮）一键渲染发布或同链接原位更新。 |
+| **三端共用 Artifact 空间（`Yours`）与 `diagram-design`** | Claude（所有 `/auth` 账号）、Codex 与 `agy` 通过 `~/.config/artifact-site`（不进仓库，`--remote` 以 `0600` 同步）读写同一个 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 作品库，同时禁用 Claude 内置的官方 `Artifact` 工具，换号不再丢失页面写权限。三个 agent 都照内置工具的做法发布：做完的、给别人看的东西，以及本来就是拿来看、拿来用的东西，不等你开口就发成私有页面并给出链接（规则照内置工具的发布策略，用我们自己的话写）。画图统一改用 [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design)（由 `install.sh` 通过 `npx skills` 装入 `~/.agents/skills/diagram-design` 并软链给 Claude 和 `agy`，顶替 Claude Code 内置的 `artifact-diagramming`）；Claude Code 自带的 `artifact-design` 改成同名 Yours 版供三端共用，同时通过 `skillOverrides` 关掉 `artifact-capabilities` 与内置 `artifact-diagramming`。配套 `artifact-md` 将 Markdown（GFM、提示框、Mermaid、KaTeX、代码高亮）一键渲染发布或同链接原位更新。 |
 | **Claude 快捷短命令** | `/ren`（`/rename`）、`/u`（`/usage`）、`/m`（`/model`）、`/st`（`/status`）敲空格即展开为完整命令，或直接回车执行。 |
+| **Antigravity (`agy`) 编辑护栏** | 通过 `PreToolUse` 钩子（`agy-edit-guard`）给 `agy` 补齐 Claude Code 的 `str_replace` 安全语义：`edit_file` 的 `Target` 必须唯一匹配（拦截静默全替）、已存在非空文件禁止 `write_file` 整文件覆写、`run_command` 用脚本或重定向写文件强制触发 `force_ask` 确认。 |
 | **Herdr 更新前后自动体检** | Herdr 下载新版本后标签栏自动运行 `herdr-update-check` 检查内部 API、布局格式与远程 `herdr-core` 补丁兼容性并弹通知；重启后再自检所有 Mod 是否正常加载。 |
 
 ---
@@ -95,7 +96,7 @@
 - **Xcode Command Line Tools**（`clang`，用于编译两个轻量快捷键/修饰键辅助程序）
 - **Python 3** + 你在用的任意 Agent CLI：[Claude Code](https://claude.com/claude-code)、[Codex](https://github.com/openai/codex)、Antigravity (`agy`)
 - **jq**（Claude Code 和 `agy` 的状态栏要用，macOS 15 起自带）
-- *可选：* **Node.js 24+**（供本机 `@artifact-site/cli` 使用；无 Node 环境下自动走内置 Python HTTP 回退）、`cswap`（`uv tool install claude-swap`，供 `/auth` 切号用）、[Raycast](https://www.raycast.com)（供全局 `⌘G` 用）
+- *可选：* **Node.js / `npx`**（Node 24+ 供本机 `@artifact-site/cli` 使用，无 Node 环境自动走内置 Python HTTP 回退；`npx` 用于拉取 [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design)，后续可跑 `npx skills update diagram-design -g` 升级）、`cswap`（`uv tool install claude-swap`，供 `/auth` 切号用）、[Raycast](https://www.raycast.com)（供全局 `⌘G` 用）
 
 ### 1. 在新 Mac 上安装
 
@@ -111,7 +112,7 @@ git clone https://github.com/zhuconv/herdr-config.git ~/herdr-config
 
 ### 2. 部署到远程服务器 / 集群（`hc`）
 
-一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`）、Claude 短命令与 `/auth` Mod，以及本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限）同步到远程机器：
+一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`、`diagram-design`）、Claude 短命令与 `/auth` Mod，以及本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限）同步到远程机器（`diagram-design` 直接由本机打包流式同步，远端无需安装 Node/`npx`）：
 
 ```sh
 ./install.sh --remote <机器名>      # 机器名来自 `hc machine ls`（远端仅需 python3）
@@ -163,11 +164,11 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | 路径 | 职责说明 |
 |---|---|
 | `agent-plugin/shared/agent-note` | **Claude Code**、**Codex**（`agent-note codex`）与 **Antigravity**（`agent-note antigravity` + `agent-note agy-title`）共用的核心钩子：维护 `⌃Tab` 卡片、追踪 `claude attach` 后台状态、记录计算节点主机名供 Fork 使用，并屏蔽空闲压缩假提醒。 |
-| `agent-plugin/shared/artifact-site-mcp`、`artifact-md`、`add-artifact-site.py` | 三端共用的 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 接入：本地 stdio MCP 启动器（优先调 Node 24 CLI，无 Node 服务器自动回退纯 Python 3.9+ HTTP 转发）、Markdown/Mermaid/KaTeX 单页渲染发布器（`artifact-md`），以及幂等三端配置脚本（MCP、写进各家全局规则的发布规则、禁用内置 `Artifact` 工具并隐藏 `artifact-capabilities`）。 |
-| `agent-plugin/shared/skills/hc-workers/`、`hc-find/` | 跨机器 Worker 调度（含 Slurm 集群指南 `vista.md`）与按名查找会话/读取记录的共享 Skill，统一装入 `~/.agents/skills/` 并软链至 `~/.claude/skills/`。 |
-| `agent-plugin/claude/` | Claude Code `short-names` Mod（短命令别名 + Haiku 自动起名）、`accounts` Mod（`/auth`、`/auth-all`、`signin`、`#acct=` 链接标）、状态栏脚本 `statusline.sh`（Claude Code 没传用量时，最多一分钟问一次 Anthropic 的用量接口）及 `settings.json` 安装脚本（状态栏那个会保留你自己设的状态栏）。`builtin-skills/` 是私有子模块：Claude Code 自带 artifact skill 的 Yours 版，改编自 [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts) 提取的原文；因为文字是 Anthropic 的，所以不公开。拉得到这个子模块的机器上，install.sh 会把它们链接给三个 agent，拉不到时 Claude Code 用它自带的。 |
+| `agent-plugin/shared/artifact-site-mcp`、`artifact-md`、`add-artifact-site.py` | 三端共用的 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 接入：本地 stdio MCP 启动器（优先调 Node 24 CLI，无 Node 服务器自动回退纯 Python 3.9+ HTTP 转发）、Markdown/Mermaid/KaTeX 单页渲染发布器（`artifact-md`），以及幂等三端配置脚本（MCP、写进各家全局规则的发布与 `diagram-design` 画图路由规则、禁用内置 `Artifact` 工具并隐藏 `artifact-capabilities` 与内置 `artifact-diagramming`）。 |
+| `agent-plugin/shared/skills/hc-workers/`、`hc-find/` | 跨机器 Worker 调度（含 Slurm 集群指南 `vista.md`）与按名查找会话/读取记录的共享 Skill，统一装入 `~/.agents/skills/` 并软链至 `~/.claude/skills/`（同时 `install.sh` 通过 `npx skills` 将 `cathrynlavery/diagram-design` 装入 `~/.agents/skills/diagram-design` 并软链给三端）。 |
+| `agent-plugin/claude/` | Claude Code `short-names` Mod（短命令别名 + Haiku 自动起名）、`accounts` Mod（`/auth`、`/auth-all`、`signin`、`#acct=` 链接标）、状态栏脚本 `statusline.sh`（Claude Code 没传用量时，最多一分钟问一次 Anthropic 的用量接口）及 `settings.json` 安装脚本（状态栏那个会保留你自己设的状态栏）。`builtin-skills/` 是私有子模块：Claude Code 自带 `artifact-design` skill 的 Yours 版，改编自 [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts) 提取的原文；因为文字是 Anthropic 的，所以不公开。拉得到这个子模块的机器上，`install.sh` 会把它链接给三个 agent，拉不到时 Claude Code 用它自带的。 |
 | `agent-plugin/codex/` | Herdr 终端内自动加 `--no-daemon` 的 Shell 包装（`codex.sh`）、钩子注册与 `codex-hooks-trust` 自动信任工具。`tui.toml` 存它的状态栏项目和主题：`add-statusline.py` 把它们写进 `~/.codex/config.toml` 的 `[tui]`（`install.sh`），也抄回仓库（`save.sh`），这个文件的其余内容不进仓库。 |
-| `agent-plugin/antigravity/` | 为 `agy` 自动配置 `~/.gemini` 下的 `agent-note` 钩子、会话名终端标题命令与状态栏（`statusline.sh`，由 `add-statusline.py` 设置）。 |
+| `agent-plugin/antigravity/` | 为 `agy` 自动配置 `~/.gemini` 下的 `agent-note` 钩子、`PreToolUse` 编辑安全护栏（`edit-guard.py` / `add-edit-guard.py`）、会话名终端标题命令与状态栏（`statusline.sh`，由 `add-statusline.py` 设置）。 |
 
 ### 安装同步与辅助脚本
 

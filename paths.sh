@@ -33,6 +33,7 @@ ITEMS=(
   "agent-plugin/claude/mods/accounts/|$HOME/.claude/mods/accounts/"
   "agent-plugin/claude/statusline.sh|$HOME/.claude/statusline.sh"
   "agent-plugin/antigravity/statusline.sh|$HOME/.config/antigravity/statusline.sh"
+  "agent-plugin/antigravity/edit-guard.py|$HOME/.local/bin/agy-edit-guard"
   "raycast/postkey.c|$HOME/.local/share/postkey/postkey.c"
 )
 SKIP=(--exclude gpui-kit.d.ts --exclude jsconfig.json --exclude .DS_Store

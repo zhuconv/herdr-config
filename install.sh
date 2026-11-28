@@ -4,8 +4,9 @@
 # CLI's title command (its terminals take their conversation's name), the hc-workers and hc-find
 # skills (for Claude Code and Codex), Claude Code's short command names (/ren, /u, /m, /st), the
 # status lines of Claude Code, Codex and the Antigravity CLI (and Codex's theme), Yours
-# (artifact-site) for all three, with Claude Code's artifact skills in editions for it where the
-# private submodule agent-plugin/claude/builtin-skills is checked out, and the Raycast ⌘G script.
+# (artifact-site) and diagram-design (cathrynlavery/diagram-design) for all three, with Claude
+# Code's artifact-design skill in its Yours edition where the private submodule
+# agent-plugin/claude/builtin-skills is checked out, and the Raycast ⌘G script.
 # Safe to run again to update. Anything it replaces is copied first to
 # ~/.config/herdr-app.backup-<time>/ (paths relative to your home folder).
 #
@@ -44,12 +45,14 @@ trust_on() { # machine
 if [ "${1:-}" = "--remote" ]; then
   m=${2:?usage: ./install.sh --remote <machine>}
   hc file write --on "$m" .local/bin/agent-note <agent-plugin/shared/agent-note >/dev/null
+  hc file write --on "$m" .local/bin/agy-edit-guard <agent-plugin/antigravity/edit-guard.py >/dev/null
   hc file write --on "$m" .local/bin/artifact-site-mcp <agent-plugin/shared/artifact-site-mcp >/dev/null
   hc file write --on "$m" .local/bin/artifact-md <agent-plugin/shared/artifact-md >/dev/null
-  hc exec --on "$m" -- chmod +x .local/bin/agent-note .local/bin/artifact-site-mcp .local/bin/artifact-md
+  hc exec --on "$m" -- chmod +x .local/bin/agent-note .local/bin/agy-edit-guard .local/bin/artifact-site-mcp .local/bin/artifact-md
   hc exec --on "$m" -i -- python3 - <agent-plugin/claude/add-agent-note.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/codex/add-agent-note.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-agent-note.py
+  hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-edit-guard.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/shared/add-artifact-site.py
   hc exec --on "$m" -- mkdir -p .local/share/agent-note
   hc file write --on "$m" .local/share/agent-note/codex.sh <agent-plugin/codex/codex.sh >/dev/null
@@ -89,7 +92,22 @@ if [ "${1:-}" = "--remote" ]; then
       ln -sfn "../../.agents/skills/artifact-site" "$HOME/.claude/skills/artifact-site" &&
       if [ -d "$HOME/.codex" ]; then mkdir -p "$HOME/.codex/skills" && ln -sfn "../../.agents/skills/artifact-site" "$HOME/.codex/skills/artifact-site"; fi'
   fi
-  # Claude Code's artifact skills in their Yours editions (from the private submodule, if it is
+  # Remove retired artifact-diagramming if an earlier run placed it there; diagram-design replaces it.
+  hc exec --on "$m" -- rm -rf .agents/skills/artifact-diagramming .claude/skills/artifact-diagramming .gemini/config/skills/artifact-diagramming
+  if [ -d "$HOME/.agents/skills/diagram-design" ]; then
+    tar -C "$HOME/.agents/skills" -cf - diagram-design | hc exec --on "$m" -i -- sh -c '
+      mkdir -p "$HOME/.agents/skills" "$HOME/.claude/skills" &&
+      rm -rf "$HOME/.agents/skills/diagram-design" &&
+      tar -C "$HOME/.agents/skills" -xf - &&
+      if [ -L "$HOME/.claude/skills/diagram-design" ] || [ ! -e "$HOME/.claude/skills/diagram-design" ]; then
+        ln -sfn "../../.agents/skills/diagram-design" "$HOME/.claude/skills/diagram-design"
+      fi &&
+      if [ -d "$HOME/.gemini/antigravity-cli" ]; then
+        mkdir -p "$HOME/.gemini/config/skills" &&
+        ln -sfn "$HOME/.agents/skills/diagram-design" "$HOME/.gemini/config/skills/diagram-design"
+      fi'
+  fi
+  # Claude Code's artifact-design skill in its Yours edition (from the private submodule, if it is
   # checked out here): one copy in ~/.agents/skills, a link in ~/.claude/skills, as above.
   bs=agent-plugin/claude/builtin-skills/skills
   if [ -f "$bs/artifact-design/SKILL.md" ]; then
@@ -109,7 +127,7 @@ if [ "${1:-}" = "--remote" ]; then
       chmod 700 "$HOME/.config/artifact-site" "$HOME/.config/artifact-site/tokens" 2>/dev/null || true
       chmod 600 "$HOME/.config/artifact-site/config.json" "$HOME/.config/artifact-site/tokens/"* 2>/dev/null || true'
   fi
-  echo "$m: agent-note, artifact-site (with the artifact skills where the private submodule is here), the codex function, the hc-workers and hc-find skills, the short command names and /auth are in place. Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
+  echo "$m: agent-note, artifact-site, diagram-design (plus artifact-design where the private submodule is here), the codex function, the hc-workers and hc-find skills, the short command names and /auth are in place. Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
   exit 0
 fi
 
@@ -135,7 +153,7 @@ for item in "${ITEMS[@]}"; do
   mkdir -p "$(dirname "${dst%/}")"
   rsync -a --delete "${SKIP[@]}" "$src" "$dst"
 done
-chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md"
+chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/agy-edit-guard" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md"
 
 # Skills are laid out as `npx skills` installs them: one copy in ~/.agents/skills (paths.sh puts it
 # there), which Codex reads, and a link to it in ~/.claude/skills for Claude Code.
@@ -174,13 +192,17 @@ if [ -d "$HOME/.agents/skills/artifact-site" ]; then
   fi
 fi
 
-# Claude Code's own artifact skills in editions for Yours (artifact-design, artifact-diagramming),
-# from the private submodule agent-plugin/claude/builtin-skills, where it is checked out (`git -c
+# Claude Code's own artifact-design skill in its Yours edition, from the private submodule
+# agent-plugin/claude/builtin-skills, where it is checked out (`git -c
 # submodule.agent-plugin/claude/builtin-skills.update=checkout submodule update --init
-# agent-plugin/claude/builtin-skills`). They keep the built-in names, so in Claude Code they take
-# the built-in ones' place. ~/.agents/skills links to the checkout (Codex reads it there, and
+# agent-plugin/claude/builtin-skills`). It keeps the built-in name, so in Claude Code it takes the
+# built-in one's place. ~/.agents/skills links to the checkout (Codex reads it there, and
 # ~/.claude/skills links to that); the Antigravity CLI's global skills are ~/.gemini/config/skills,
-# which also gets artifact-site.
+# which also gets artifact-site and diagram-design. Built-in artifact-diagramming is retired in
+# favor of cathrynlavery/diagram-design (and turned off in ~/.claude/settings.json).
+for dead in "$HOME/.agents/skills/artifact-diagramming" "$HOME/.claude/skills/artifact-diagramming" "$HOME/.gemini/config/skills/artifact-diagramming"; do
+  if [ -L "$dead" ] || [ -e "$dead" ]; then rm -rf "$dead"; fi
+done
 agy_skill() { # name, folder
   local d="$HOME/.gemini/config/skills/$1"
   [ "$(readlink "$d" 2>/dev/null)" = "$2" ] && return
@@ -188,6 +210,19 @@ agy_skill() { # name, folder
   mkdir -p "$HOME/.gemini/config/skills"
   ln -s "$2" "$d"
 }
+if [ ! -f "$HOME/.agents/skills/diagram-design/SKILL.md" ]; then
+  npx_bin=$(PATH="${node24:+$(dirname "$node24"):}/opt/homebrew/bin:/usr/local/bin:$PATH" command -v npx 2>/dev/null || true)
+  if [ -n "$npx_bin" ]; then
+    PATH="$(dirname "$npx_bin"):/opt/homebrew/bin:/usr/local/bin:$PATH" \
+      "$npx_bin" -y skills add cathrynlavery/diagram-design -g -a codex -s diagram-design -y >/dev/null 2>&1 || true
+  fi
+fi
+if [ -d "$HOME/.agents/skills/diagram-design" ]; then
+  link_skill diagram-design
+  if [ -d "$HOME/.gemini/antigravity-cli" ]; then
+    agy_skill diagram-design "$HOME/.agents/skills/diagram-design"
+  fi
+fi
 bs="$PWD/agent-plugin/claude/builtin-skills/skills"
 if [ -f "$bs/artifact-design/SKILL.md" ]; then
   for d in "$bs"/*/; do
@@ -212,6 +247,7 @@ fi
 python3 agent-plugin/claude/add-agent-note.py
 python3 agent-plugin/codex/add-agent-note.py
 python3 agent-plugin/antigravity/add-agent-note.py
+python3 agent-plugin/antigravity/add-edit-guard.py
 python3 agent-plugin/shared/add-artifact-site.py
 # Claude Code's mods (agent-plugin/claude/mods/short-names and accounts, put in ~/.claude/mods by
 # paths.sh): every new session loads them.
