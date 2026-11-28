@@ -65,6 +65,12 @@ The Antigravity CLI (agy) runs it twice over: as `agent-note antigravity`, its h
 (~/.gemini/config/hooks.json, see antigravity() below), for the same notes; and as `agent-note
 agy-title`, its title command (~/.gemini/antigravity-cli/settings.json "title", see agy_title()),
 which names its terminal after the conversation, as Claude names its own after the session.
+
+Session names: Codex and agy name a new session themselves, in the language of its first message
+("CRDT 解释", "Raft 共识算法简介"), and often at length. Their hooks here give it a short English
+name instead, two to five words, the way the short-names mod names Claude's sessions (see
+"session names" below). `agent-note name <message>` prints the name a
+message would get.
 """
 import base64
 import glob
@@ -83,6 +89,9 @@ from datetime import datetime, timezone
 
 def main():
     mode = sys.argv[1:2]
+    if mode == ["name"]:
+        print(short_name(" ".join(sys.argv[2:])) or "", flush=True)
+        return
     if mode == ["antigravity"]:
         print("{}", flush=True)  # agy reads a JSON object from every hook; this one asks nothing
     event = json.load(sys.stdin)
@@ -154,7 +163,8 @@ def codex(event):
     Only a Codex that runs its session itself: `codex --no-daemon`, or with -c/--enable options.
     By default Codex hands sessions to a shared background server, which runs their hooks with
     its own environment, the $HC_TERMINAL_ID of whichever terminal started it: nested() leaves
-    those alone."""
+    those alone.
+    A prompt in a thread that started unnamed also gives it a short English name (codex_name)."""
     own, name = os.environ.get("HC_TERMINAL_ID"), event.get("hook_event_name")
     if not own or event.get("agent_id"):
         return  # outside hc; or a subagent's (Guardian review, …), which has its parent's session id
@@ -193,6 +203,8 @@ def codex(event):
     if name != "PermissionRequest":
         forget_ask(sid)
     label(own, *pairs, *where(event))
+    if name == "UserPromptSubmit":
+        codex_name(own, sid, event.get("prompt") or "", event.get("transcript_path"))
 
 
 def asking(sid):
@@ -297,7 +309,8 @@ def antigravity(event):
     its end, none in between. SessionStart comes once per conversation, with its first prompt (a
     conversation starts only then); PreInvocation before each call to the model, invocationNum 0 for
     a turn's first; Stop at the turn's end. A resumed conversation gets no hook at all: agy_title()
-    notes it. main() has printed the {} agy wants back."""
+    notes it. main() has printed the {} agy wants back.
+    A turn's start in a conversation without a name from here also names it (agy_name)."""
     own, name, cid = os.environ.get("HC_TERMINAL_ID"), event.get("hookEventName"), event.get("conversationId") or ""
     if not own:
         return
@@ -318,20 +331,23 @@ def antigravity(event):
     label(own, *pairs, *where({"session_id": cid, "cwd": event.get("cwd")}))
     if cid:
         arrived(own, cid)  # where it is is known: the title command needn't say it again
+    if cid and name == "PreInvocation":
+        agy_name(cid, event.get("lastUserInput") or "", event.get("transcriptPath"), own)
 
 
 def agy_title(state):
     """agy's title command (~/.gemini/antigravity-cli/settings.json "title"). agy runs it at each
     change of its state, with the session's state as JSON, and makes what it prints the terminal's
     title, where Herdr reads every agent's session name (the pane header, the Agents list, the tab
-    bar, ⌃Tab, toasts). It prints the conversation's name: the one /rename gave it, else the title
-    agy made for it itself (its /resume picker shows that; the state leaves it out), else nothing
-    (a new conversation). agy clears the title when it exits.
+    bar, ⌃Tab, toasts). It prints the conversation's name: the one /rename gave it, else the short
+    one its hook gave it (agy_name; it shows from agy's next change of state after the name came),
+    else the title agy made for it itself (its /resume picker shows that; the state leaves it out),
+    else nothing (a new conversation). agy clears the title when it exits.
     The first time it sees a conversation in its terminal (agy started, resumed, /clear), it also
     notes that conversation there, in the background: where it is, and while agy is idle, the
     conversation's last prompt and reply, or none (a resumed conversation gets no hook)."""
     cid = str(state.get("conversation_id") or "")
-    name = state.get("conversation_title") or (agy_made_title(cid) if cid else "")
+    name = state.get("conversation_title") or (given_name("agy", cid) or agy_made_title(cid) if cid else "")
     print(" ".join(str(name or "").split()), flush=True)
     own = os.environ.get("HC_TERMINAL_ID")
     if own and cid and arrived(own, cid):
@@ -461,6 +477,336 @@ def agy_made_title(cid):
     except sqlite3.Error:
         return ""
     return str(row[0] or "") if row else ""
+
+
+# ---- session names ------------------------------------------------------------------------------
+# A new Codex or agy session gets a short English name, as the short-names mod names Claude's
+# (agent-plugin/claude/mods/short-names/hooks/register.ts, whose ASK is NAME_ASK: change both).
+# Haiku makes it, through the `claude` on the session's machine (none there: the agent's own name
+# stays), from the session's first message, or a later one when that held no task yet. A name a
+# person gave (/rename) stays. agy shows it in its terminal's title (agy_title); Codex takes it with
+# a /rename typed into its box (codex_rename). What was given is kept in NAMES, by session.
+
+NAME_ASK = """You name coding-agent sessions so a person can pick one out of a long list. Given a session's first message, answer with the session's name: what the work is about, as a noun phrase of two to five English words in sentence case (capitalize the first word, plus proper nouns, acronyms and code identifiers as written), like OAuth token retry, CSV export, Paper intro or Trainer GPU OOM.
+
+- Lead with the most specific thing the message names (a project, tool, file, function, service, error or concept), in the short form a person would say: a file's name rather than its path, an issue number rather than its URL.
+- Leave out request verbs (fix, add, check, research, investigate, implement, help with, and the like) and nouns that only restate the request (analysis, research, investigation, implementation, review): name the thing itself.
+- Write English even when the message is in another language; keep identifiers as written.
+- A question gets the topic it asks about. Skip boilerplate, such as a role line ("You are a worker...") or a pasted log, and name the task inside.
+- When the message holds no task yet (a greeting, "continue", a bare question mark), answer none.
+
+Answer with the name alone."""
+# Said after the message too: Haiku names a Chinese message in Chinese when only the system prompt asks for English.
+NAME_LANGUAGE = "Write the name in English, whatever the language of the message; keep code identifiers as written."
+NAME_WITHIN = 3  # prompts that may name a session; one still unnamed after them keeps its agent's name
+NAME_WORDS, NAME_MAX = 5, 48  # the longest name, in words and in characters
+NAMES = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "agent-note", "names")
+CODEX_HINTS = ("Ask Codex to do anything", "Ask a follow-up question")  # an empty box shows one
+
+
+def name_gist(prompt):
+    """The part of a message worth naming: hc's envelope and reminders dropped, at most 3,000
+    characters."""
+    text = re.sub(r"<system-reminder>.*?</system-reminder>", " ", prompt or "", flags=re.S)
+    return re.sub(r"</?hc\b[^>]*>", " ", text).strip()[:3000]
+
+
+def as_name(reply):
+    """The model's answer as a name: its first line without quotes, marks or a stop at the end, at
+    most NAME_WORDS words and NAME_MAX characters, a capital first when it came all lowercase.
+    None for none."""
+    quotes = "\"'`*_“”‘’「」 "
+    line = next((l for l in (reply or "").splitlines() if l.strip()), "")
+    line = re.sub(r"^\s*(?:session\s+)?name\s*:\s*", "", line, flags=re.I)
+    line = "".join(c if c.isprintable() else " " for c in line)
+    line = line.strip().strip(quotes).rstrip(".。!！?？,，;；:").strip(quotes)
+    words = line.split()[:NAME_WORDS]
+    while len(words) > 1 and len(" ".join(words)) > NAME_MAX:
+        words.pop()
+    name = " ".join(words)[:NAME_MAX].strip()
+    if len(name) < 2 or name.lower() == "none":
+        return None
+    return name[0].upper() + name[1:] if name == name.lower() else name
+
+
+def claude_env():
+    """The environment for the `claude` that names sessions: without what a Claude session hands
+    down (its effort and thinking budget, mods, session, and the hc terminal), which turn a
+    one-line answer from a second or two into half a minute, or put it in the wrong place. The
+    login, proxies and the rest stay."""
+    keep = ("CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+    env = {k: v for k, v in os.environ.items() if k in keep or not k.startswith(("CLAUDE", "MAX_THINKING", "HC_"))}
+    env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] = "1"
+    return env
+
+
+def short_name(prompt):
+    """A session's short English name (NAME_ASK) from a message: one Haiku call through this
+    machine's `claude`, with no settings, tools or MCP servers loaded and nothing saved (a couple
+    of seconds). None when there's no claude, the call fails, or the message holds no task yet."""
+    text = name_gist(prompt)
+    if len(re.sub(r"\s", "", text)) < 4:
+        return None
+    claude = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
+    if not os.access(claude, os.X_OK):
+        return None
+    cmd = [claude, "-p", "--model", "haiku", "--effort", "low", "--no-session-persistence",
+           "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands",
+           "--system-prompt", NAME_ASK]
+    try:
+        out = subprocess.run(cmd, input=f"<message>\n{text}\n</message>\n\n{NAME_LANGUAGE}\n\nThe session's name:", capture_output=True,
+                             text=True, timeout=60, env=claude_env(), cwd=os.path.expanduser("~"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return as_name(out.stdout) if out.returncode == 0 else None
+
+
+def name_file(agent, sid, kind=""):
+    """Where the name given to a session is kept; kind: its bookkeeping beside it (".tries", the
+    calls that found no name; ".lock", a namer at work; ".claim", a Codex thread seen unnamed)."""
+    return os.path.join(NAMES, f"{agent}-{re.sub(r'[^A-Za-z0-9-]', '', sid or '') or 'none'}{kind}")
+
+
+def given_name(agent, sid):
+    """The name given to a session here, or None."""
+    try:
+        with open(name_file(agent, sid)) as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def tries(agent, sid):
+    """How many calls found no name for a session (its messages held no task yet, or one failed)."""
+    try:
+        with open(name_file(agent, sid, ".tries")) as f:
+            return int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def put(path, text):
+    """Writes a small file whole (no reader sees half of it)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def name_session(agent, sid, message, take=None):
+    """Names a session from a message, once: not while another namer is at work for it, nor once it
+    has a name from here or NAME_WITHIN calls found none. The name is kept (agy's title command reads
+    it); take(name), when given, hands it to the agent."""
+    lock = name_file(agent, sid, ".lock")
+    os.makedirs(NAMES, exist_ok=True)
+    try:
+        if time.time() - os.path.getmtime(lock) < 600:
+            return
+        os.remove(lock)  # left by a namer that died
+    except OSError:
+        pass
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except OSError:
+        return  # another namer got there first
+    try:
+        if given_name(agent, sid) or tries(agent, sid) >= NAME_WITHIN:
+            return
+        name = short_name(message)
+        if not name:
+            put(name_file(agent, sid, ".tries"), str(tries(agent, sid) + 1))
+            return
+        put(name_file(agent, sid), name)
+        if take:
+            take(name)
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+
+
+def agy_name(cid, prompt, path=None, own=None):
+    """A turn starts in an agy conversation: one without a name from here gets one, in the
+    background, from its first prompt (a conversation from before reads it from its transcript),
+    or this one's when the earlier ones held no task. agy runs its title command only when its
+    state changes, so a name that comes after the turn's last change would wait for the next
+    prompt: the namer puts it in the terminal's title itself (agy_show)."""
+    if given_name("agy", cid) or tries("agy", cid) >= NAME_WITHIN:
+        return
+    tty = claude_tty()  # agy's terminal, opened here: the background child has none of its own
+
+    def work():
+        first = agy_first(agy_transcript(cid, path)) if tries("agy", cid) == 0 else None
+        name_session("agy", cid, first or prompt, take=lambda name: agy_show(tty, cid, name, own))
+
+    background(work)
+    if tty is not None:
+        os.close(tty)
+
+
+def agy_show(tty, cid, name, own):
+    """Shows a new name in agy's terminal title (OSC 2, as agy writes its title command's output),
+    while the title is still agy's own or empty: one a /rename gave stays. agy's next title
+    command prints the same name."""
+    if tty is None:
+        return
+    shown = re.sub(r"^\W+", "", str(((terminal(own) or {}).get("title") if own else "") or "")).strip()
+    if shown and shown not in (name, " ".join(agy_made_title(cid).split())):
+        return
+    try:
+        os.write(tty, b"\x1b]2;" + name.encode() + b"\x07")
+    except OSError:
+        pass
+
+
+def agy_first(path):
+    """The first prompt in an agy conversation, from the start of its transcript (None while it has
+    none)."""
+    try:
+        with open(path or "", encoding="utf-8", errors="replace") as f:
+            for n, line in enumerate(f):
+                if n > 5000:
+                    break
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                text = entry.get("content") if isinstance(entry, dict) and entry.get("type") == "USER_INPUT" else None
+                if isinstance(text, str):
+                    asked = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", text, re.S)
+                    prompt = (asked.group(1) if asked else text).strip()
+                    if prompt:
+                        return prompt
+    except OSError:
+        pass
+    return None
+
+
+def codex_name(own, sid, prompt, path):
+    """A prompt in a Codex thread (codex()): a thread this saw start unnamed (no name at its first
+    prompt here; Codex makes its own a few seconds later) gets a short English name, in the
+    background. One that had a name already keeps it: a person's /rename, a fork's, or Codex's own
+    from before."""
+    if not sid or given_name("codex", sid) or tries("codex", sid) >= NAME_WITHIN:
+        return
+    claim = name_file("codex", sid, ".claim")
+    if not os.path.exists(claim):
+        if codex_thread(sid).get("name"):
+            return
+        put(claim, "")
+    background(lambda: codex_namer(own, sid, prompt, path))
+
+
+def codex_namer(own, sid, prompt, path):
+    """codex_name's work, in the background: only for an interactive Codex that takes `/rename
+    <name>` (0.172 does: checked; `codex exec` has no box), from the thread's first message, or
+    this prompt when the earlier ones held no task."""
+    meta = {}
+    for _ in range(20):  # the thread's file starts with its session_meta, written as it starts
+        meta = codex_meta(path)
+        if meta:
+            break
+        time.sleep(0.5)
+    if meta.get("source") == "exec" or str(meta.get("originator") or "").startswith("codex_exec"):
+        return
+    try:
+        version = tuple(int(x) for x in re.findall(r"\d+", str(meta.get("cli_version") or ""))[:2])
+    except ValueError:
+        version = ()
+    if version < (0, 172):
+        return
+    first = codex_thread(sid).get("first_user_message") if tries("codex", sid) == 0 else None
+    name_session("codex", sid, first or prompt, take=lambda name: codex_rename(own, sid, name))
+
+
+def codex_meta(path):
+    """The session_meta that starts a Codex thread's file (its source, originator, cli_version),
+    or {} while there's none."""
+    try:
+        with open(path or "", encoding="utf-8", errors="replace") as f:
+            entry = json.loads(f.readline() or "null")
+    except (OSError, ValueError):
+        return {}
+    p = entry.get("payload") if isinstance(entry, dict) and entry.get("type") == "session_meta" else None
+    return p if isinstance(p, dict) else {}
+
+
+def codex_thread(sid):
+    """Codex's record of a thread in its newest state DB (~/.codex/state_N.sqlite): name,
+    first_user_message, …; {} while it has none, or when that can't be read."""
+    import sqlite3
+    from urllib.parse import quote
+    home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    dbs = sorted(glob.glob(os.path.join(home, "state_*.sqlite")), key=lambda p: int(re.sub(r"\D", "", os.path.basename(p)) or 0))
+    if not dbs or not sid:
+        return {}
+    try:
+        con = sqlite3.connect(f"file:{quote(dbs[-1])}?mode=ro", uri=True, timeout=0.5)
+        con.row_factory = sqlite3.Row
+        try:
+            row = con.execute("SELECT * FROM threads WHERE id = ?", (sid,)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    return dict(row) if row else {}
+
+
+def codex_rename(own, sid, name, wait=600.0, poll=3.0):
+    """Gives a Codex thread its name: `/rename <name>` typed into its box, as a person would, once
+    the box shows empty (a draft is waited for, up to `wait` seconds). Codex takes a /rename while it
+    works too, without passing it to the model. Only while the terminal still runs that thread's
+    Codex (its status from Codex itself, note.session from these hooks). Whether the name took."""
+    end = time.time() + wait
+    while time.time() < end:
+        t = terminal(own) or {}
+        if "codex" not in str((t.get("status") or {}).get("app") or "").lower() or (t.get("labels") or {}).get("note.session") != sid:
+            return False  # Codex left the terminal, or another thread is open there
+        if codex_box_empty(screen(own)):
+            send(own, f"/rename {name}")
+            for _ in range(20):
+                time.sleep(0.5)
+                if codex_thread(sid).get("name") == name:
+                    return True
+            return False
+        time.sleep(poll)
+    return False
+
+
+def codex_box_empty(text):
+    """Whether Codex's box shows and holds nothing: its › line, among the screen's last lines (a
+    dialog or menu hides it, and marks its rows with › too), shows nothing or an empty box's hint."""
+    lines = [l for l in str(text or "").splitlines() if l.strip()][-8:]
+    box = next((l.strip() for l in reversed(lines) if l.lstrip().startswith("›")), None)
+    return box is not None and box[1:].strip() in ("", *CODEX_HINTS)
+
+
+def screen(term):
+    """What a terminal shows (hc read), or None."""
+    try:
+        return json.loads(hc("read", term, "--json") or "null").get("text")
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return None
+
+
+def send(term, text):
+    """Types a line into a terminal and presses enter, as a person would: never as a message from
+    an hc terminal (<hc from=…>), which $HC_TERMINAL_ID makes of it. Whether hc typed it."""
+    try:
+        login = via()
+        if login:
+            remote = "unset HC_TERMINAL_ID; ~/.local/bin/hc send --json " + " ".join(shlex.quote(x) for x in (term, text))
+            r = subprocess.run(["ssh", "-o", "ConnectTimeout=8", login, remote], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=100)
+        else:
+            env = {k: v for k, v in os.environ.items() if k != "HC_TERMINAL_ID"}
+            r = subprocess.run([shutil.which("hc") or os.path.expanduser("~/.local/bin/hc"), "send", "--json", term, text],
+                               env=env, capture_output=True, text=True, timeout=100)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
 
 
 DORMANT = "send a prompt to start"  # a job that isn't running, in Claude's words
