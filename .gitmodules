@@ -2,3 +2,7 @@
 	path = mobile
 	url = https://github.com/zhuconv/herdr-mobile.git
 	update = none
+[submodule "agent-plugin/claude/builtin-skills"]
+	path = agent-plugin/claude/builtin-skills
+	url = https://github.com/zhuconv/claude-builtin-skills.git
+	update = none

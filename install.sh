@@ -3,8 +3,9 @@
 # the Claude Code (and Codex, and Antigravity CLI) hook behind the ⌃Tab cards, the Antigravity
 # CLI's title command (its terminals take their conversation's name), the hc-workers and hc-find
 # skills (for Claude Code and Codex), Claude Code's short command names (/ren, /u, /m, /st), the
-# status lines of Claude Code, Codex and the Antigravity CLI (and Codex's theme), and the Raycast
-# ⌘G script.
+# status lines of Claude Code, Codex and the Antigravity CLI (and Codex's theme), Yours
+# (artifact-site) for all three, with Claude Code's artifact skills in editions for it where the
+# private submodule agent-plugin/claude/builtin-skills is checked out, and the Raycast ⌘G script.
 # Safe to run again to update. Anything it replaces is copied first to
 # ~/.config/herdr-app.backup-<time>/ (paths relative to your home folder).
 #
@@ -88,13 +89,27 @@ if [ "${1:-}" = "--remote" ]; then
       ln -sfn "../../.agents/skills/artifact-site" "$HOME/.claude/skills/artifact-site" &&
       if [ -d "$HOME/.codex" ]; then mkdir -p "$HOME/.codex/skills" && ln -sfn "../../.agents/skills/artifact-site" "$HOME/.codex/skills/artifact-site"; fi'
   fi
+  # Claude Code's artifact skills in their Yours editions (from the private submodule, if it is
+  # checked out here): one copy in ~/.agents/skills, a link in ~/.claude/skills, as above.
+  bs=agent-plugin/claude/builtin-skills/skills
+  if [ -f "$bs/artifact-design/SKILL.md" ]; then
+    names=$(cd "$bs" && ls)
+    tar -C "$bs" -cf - $names | hc exec --on "$m" -i -- sh -c '
+      mkdir -p "$HOME/.agents/skills" "$HOME/.claude/skills" || exit 1
+      for s in "$@"; do rm -rf "$HOME/.agents/skills/$s"; done
+      tar -C "$HOME/.agents/skills" -xf - || exit 1
+      for s in "$@"; do d=$HOME/.claude/skills/$s
+        if [ -L "$d" ] || [ ! -e "$d" ]; then ln -sfn "../../.agents/skills/$s" "$d"
+        else echo "$d is a folder, so Claude Code keeps that copy" >&2; fi
+      done' sh $names
+  fi
   if [ -f "$HOME/.config/artifact-site/config.json" ]; then
     tar -C "$HOME/.config" -cf - artifact-site | hc exec --on "$m" -i -- sh -c '
       umask 077; mkdir -p "$HOME/.config" && tar -C "$HOME/.config" -xf - &&
       chmod 700 "$HOME/.config/artifact-site" "$HOME/.config/artifact-site/tokens" 2>/dev/null || true
       chmod 600 "$HOME/.config/artifact-site/config.json" "$HOME/.config/artifact-site/tokens/"* 2>/dev/null || true'
   fi
-  echo "$m: agent-note, artifact-site, the codex function, the hc-workers and hc-find skills, the short command names and /auth are in place. Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
+  echo "$m: agent-note, artifact-site (with the artifact skills where the private submodule is here), the codex function, the hc-workers and hc-find skills, the short command names and /auth are in place. Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
   exit 0
 fi
 
@@ -157,6 +172,37 @@ if [ -d "$HOME/.agents/skills/artifact-site" ]; then
     mkdir -p "$HOME/.codex/skills"
     ln -sfn "../../.agents/skills/artifact-site" "$HOME/.codex/skills/artifact-site"
   fi
+fi
+
+# Claude Code's own artifact skills in editions for Yours (artifact-design, artifact-diagramming),
+# from the private submodule agent-plugin/claude/builtin-skills, where it is checked out (`git -c
+# submodule.agent-plugin/claude/builtin-skills.update=checkout submodule update --init
+# agent-plugin/claude/builtin-skills`). They keep the built-in names, so in Claude Code they take
+# the built-in ones' place. ~/.agents/skills links to the checkout (Codex reads it there, and
+# ~/.claude/skills links to that); the Antigravity CLI's global skills are ~/.gemini/config/skills,
+# which also gets artifact-site.
+agy_skill() { # name, folder
+  local d="$HOME/.gemini/config/skills/$1"
+  [ "$(readlink "$d" 2>/dev/null)" = "$2" ] && return
+  if [ -e "$d" ] || [ -L "$d" ]; then keep "$d"; rm -rf "$d"; fi
+  mkdir -p "$HOME/.gemini/config/skills"
+  ln -s "$2" "$d"
+}
+bs="$PWD/agent-plugin/claude/builtin-skills/skills"
+if [ -f "$bs/artifact-design/SKILL.md" ]; then
+  for d in "$bs"/*/; do
+    s=$(basename "$d") t="$HOME/.agents/skills/$(basename "$d")"
+    if [ "$(readlink "$t" 2>/dev/null)" != "$bs/$s" ]; then
+      if [ -e "$t" ] || [ -L "$t" ]; then keep "$t"; rm -rf "$t"; fi
+      mkdir -p "$HOME/.agents/skills"
+      ln -s "$bs/$s" "$t"
+    fi
+    link_skill "$s"
+    if [ -d "$HOME/.gemini/antigravity-cli" ]; then agy_skill "$s" "$bs/$s"; fi
+  done
+fi
+if [ -d "$HOME/.agents/skills/artifact-site" ] && [ -d "$HOME/.gemini/antigravity-cli" ]; then
+  agy_skill artifact-site "$HOME/.agents/skills/artifact-site"
 fi
 
 # Claude Code: run agent-note on UserPromptSubmit, Stop, SessionStart, PreCompact and
