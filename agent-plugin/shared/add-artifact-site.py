@@ -54,9 +54,10 @@ def _rule_block(base_url: str) -> str:
 An artifact is a page published to Yours (`{base_url}`): one library shared by Claude (every `/auth` account), Codex and Antigravity (`agy`), signed in through `~/.config/artifact-site`. Claude's built-in `Artifact` tool is off; never publish to claude.ai.
 
 **Publish without being asked**, as the built-in Artifact tool would: a new work is private to the user, so publishing costs nothing and leaves them a page ready to share.
+- Whenever a page would be clearer than terminal text, it goes out as a page: research results, surveys and comparisons, reports, plans, reviews, explainers, anything with a table, many options or a diagram. Publish it, give the link, and keep the chat reply to a few lines of what it found.
 - Finished work meant for other people or agents (a report, a plan, a review, the case for a decision, an analysis or recommendation someone else will act on) isn't done while it exists only in the chat or a local file: publish it and give the link, also when the ask is phrased as a question ("can you write up the plan?") and whenever the request names who will read it or where it will be posted or presented.
-- Anything made to be looked at or used rather than edited as text (visual or interactive work, an explainer, a dashboard, an app, a game) goes out as a page, and so does anything the user asks to see or share as a page or an artifact.
-- When it might be passed along but nothing says so, or the user asks only for your own verdict, answer in the chat and offer the page in one line.
+- Anything made to be looked at or used rather than edited as text (visual or interactive work, a dashboard, an app, a game) goes out as a page, and so does anything the user asks to see or share as a page or an artifact.
+- A short answer, only your own verdict ("should we ship this?"), or advice about the code in front of you stays in the chat; offer a page in one line when it might be passed along.
 - Never publish a page that imitates a real person, organization or record, or content the user presented as sensitive: write the file and let the user decide. Read every file you didn't write in full before publishing it.
 
 **How**: load the `artifact-design` skill (where installed) before writing any artifact; the `artifact-site` skill covers the rest of the CLI.
