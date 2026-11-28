@@ -2,7 +2,7 @@
 # Sets this Mac's Herdr up like the others: keys, the my-main layout, the mods, the theme,
 # the Claude Code (and Codex, and Antigravity CLI) hook behind the ⌃Tab cards, the Antigravity
 # CLI's title command (its terminals take their conversation's name), the hc-workers and hc-find
-# skills (for Claude Code and Codex), Claude Code's short command names (/ren, /u, /m, /st), the
+# skills (for Claude Code, Codex and the Antigravity CLI), Claude Code's short command names (/ren, /u, /m, /st), the
 # status lines of Claude Code, Codex and the Antigravity CLI (and Codex's theme), Yours
 # (artifact-site) and diagram-design (cathrynlavery/diagram-design) for all three, with Claude
 # Code's artifact-design skill in its Yours edition where the private submodule
@@ -156,7 +156,7 @@ done
 chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/agy-edit-guard" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md"
 
 # Skills are laid out as `npx skills` installs them: one copy in ~/.agents/skills (paths.sh puts it
-# there), which Codex reads, and a link to it in ~/.claude/skills for Claude Code.
+# there), which Codex and the Antigravity CLI read, and a link to it in ~/.claude/skills for Claude Code.
 link_skill() { # name
   local d="$HOME/.claude/skills/$1"
   [ "$(readlink "$d" 2>/dev/null)" = "../../.agents/skills/$1" ] && return

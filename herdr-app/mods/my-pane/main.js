@@ -5,15 +5,16 @@
 // terminal's title, the folder, and the agent's status. Props from the app:
 // { pane, terminal }. Click: focus the pane.
 // my-pane (a clone of Herdr's pane 0.1.15): instead of split, zoom and close, two buttons, on
-// hover. Fork, for a pane running Claude (or showing one on a compute node, through ssh): a
-// copy of its conversation, started beside it (fork.js). Move to new tab, for a pane of a
-// split: it gets a tab of its own (mods/my-tabs "split-out", which the tab bar's drags and
-// right-click menus use too). Keys and the right-click menu still split, zoom and close.
+// hover. Fork, for a pane running Claude, Codex or Antigravity (or showing one on a compute node,
+// through ssh): a copy of its conversation, started beside it and named "<name> (fork)"
+// (fork.js). Move to new tab, for a pane of a split: it gets a tab of its own (mods/my-tabs
+// "split-out", which the tab bar's drags and right-click menus use too). Keys and the right-click
+// menu still split, zoom and close.
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home, layout, hc, exec, notify } from "herdr";
-import { claudeIn, FIND, pick, forkArgv, elsewhere, remoteArgv } from "./fork.js";
+import { agentOf, claudeIn, FIND, pick, keptFlags, forkArgv, forkSteps, boxReady, forks, renamedTo, noted, elsewhere, remoteArgv } from "./fork.js";
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -42,19 +43,22 @@ function folder(cwd) {
   return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
 }
 
-// An agent's name, as the Agents list gives it: the title it set, when that says something
-// (Claude Code's session name, else its own short title for the conversation; a Codex thread's
-// name, the folder after " | " left out), else the program's name. Claude puts a spinner or a
-// mark before its title; the name is what follows.
-function agentName(p) {
+// A session's name, as the Agents list gives it: the title its agent set, when that says
+// something (Claude Code's session name, else its own short title for the conversation; a Codex
+// thread's name, the folder after " | " left out; agy's conversation name), else null. Claude
+// puts a spinner or a mark before its title; the name is what follows.
+function sessionName(p) {
   const prog = p.program?.name ?? "";
   let raw = String(p.title ?? "").trim();
-  if (p.program?.key === "codex") raw = raw.replace(/\s+\|\s+[^|]+$/, "");
+  if (agentOf(p) === "codex") raw = raw.replace(/\s+\|\s+[^|]+$/, "");
   const live = raw.replace(/^[^\p{L}\p{N}]+/u, "").trim();
   const telling = Boolean(live) && !/^[~/]|^[A-Za-z]:\\/.test(raw) && !live.includes("@") && live !== prog
     && live.toLowerCase() !== p.program?.key && live !== String(p.terminal ?? "").split("/").pop();
-  return telling ? live : prog;
+  return telling ? live : null;
 }
+
+// An agent's name: its session's, else the program's.
+const agentName = (p) => sessionName(p) ?? p.program?.name ?? "";
 
 const machineOf = (address) => {
   const a = String(address ?? "");
@@ -72,34 +76,125 @@ function where(p) {
   return `${machine} · ${cwd || "~"}`;
 }
 
-// Starts a copy of the conversation the pane shows, to its right, in the session's folder on
-// its machine, or on the host its Claude runs on. null when it started, else why not.
-async function startFork(p) {
+// Starts a copy of the conversation the pane shows, to its right, in the conversation's folder on
+// its machine, or on the host its agent runs on, and names it. null when it started and took its
+// name; why not when it didn't start; { title, body } when it started with something left to do.
+async function startFork(p, cx) {
+  const kind = agentOf(p);
+  if (!kind) return "No agent runs in this pane.";
   const got = JSON.parse((await hc(["get", p.terminal, "--json"])).stdout || "{}");
   const fg = got.foreground ?? {};
+  if (kind === "claude") return forkClaude(p, got, fg);
+  const at = noted(got.labels);
+  if (!at) return kind === "codex"
+    ? "Codex hasn't said which conversation this is. It says so after its first message here, if it was started with --no-daemon (the codex command in Herdr's terminals adds it)."
+    : "Antigravity hasn't said which conversation this is yet. Send it a message, then fork.";
+  const argv = forkArgv({ kind, session: at.session, flags: at.host ? [] : keptFlags(kind, fg.argv) });
+  const before = new Set(panes().filter((x) => x.tab === p.tab).map((x) => x.terminal));
+  if (at.host) openBeside(p, remoteArgv(at.host, argv, at.cwd), p.cwd);
+  else openBeside(p, argv, at.cwd ?? fg.cwd ?? p.cwd);
+  const copy = await appeared(cx, p.tab, before);
+  if (!copy) return "The copy's pane didn't show up.";
+  return settle(cx, copy, kind, forkSteps(kind, sessionName(p)));
+}
+
+// Claude's copy, named as it starts, after the name the pane shows (its session's name, else
+// Claude's title for the conversation; an unnamed session's record holds only a handle, such as
+// "dev-ae"). Its session from Claude Code's records on the pane's machine, or, when the pane's
+// program isn't Claude, from the hook's labels: its Claude may run on another host, a compute
+// node the pane reaches through ssh or idev. Never here: on a cluster this machine is the login
+// node. Its folder from Claude's record of it, which the cluster's shared home shows here too
+// (else the hook's).
+async function forkClaude(p, got, fg) {
   const on = machineOf(p.terminal);
   const want = claudeIn(fg.argv);
   if (want && fg.pid) {
     const r = await exec("/bin/sh", ["-c", FIND, "sh", String(fg.pid), want.attach ?? ""], { on, timeout: 15000 });
     const found = pick(r.stdout, want.attach);
     if (!found) return "Claude Code has no record of the conversation in this pane.";
-    return openBeside(p, forkArgv(found), found.cwd ?? p.cwd);
+    openBeside(p, forkArgv({ ...found, name: sessionName(p) ?? found.name, flags: keptFlags("claude", fg.argv) }), found.cwd ?? p.cwd);
+    return null;
   }
-  // The pane's program isn't Claude: its Claude may run on another host, a compute node the
-  // pane reaches through ssh or idev, as the hook says. Never here: on a cluster this machine is
-  // the login node. Its name and folder from Claude's record of it, which the cluster's shared
-  // home shows here too (else the hook's folder, and no name).
   const away = elsewhere(got.labels);
   if (!away) return "Claude isn't running in this pane.";
   const r = await exec("/bin/sh", ["-c", FIND, "sh", "", "", away.session], { on, timeout: 15000 });
   const found = pick(r.stdout, away.session) ?? { session: away.session, cwd: null, name: null };
-  return openBeside(p, remoteArgv(away.host, { ...found, cwd: found.cwd ?? away.cwd }), p.cwd);
+  openBeside(p, remoteArgv(away.host, forkArgv({ ...found, name: sessionName(p) ?? found.name }), found.cwd ?? away.cwd), p.cwd);
+  return null;
 }
 
 function openBeside(p, argv, dir) {
   run("pane.focus", { pane: p.pane });
   run("terminal.open", { argv, place: "right", ...(dir ? { folder: dir } : {}) });
+}
+
+// The terminal of the pane that terminal.open just made in this tab (it says nothing back).
+async function appeared(cx, tab, before) {
+  for (let i = 0; i < 100; i++) {
+    const t = panes().find((x) => x.tab === tab && x.terminal && !before.has(x.terminal))?.terminal;
+    if (t) return t;
+    await cx.sleep(100);
+  }
   return null;
+}
+
+// Types the copy's first lines (forkSteps), each once the copy is ready for it, and waits for it
+// to take. null when each took, else what is left to do.
+async function settle(cx, terminal, kind, steps) {
+  for (const step of steps) {
+    const shown = await readyFor(cx, terminal, kind);
+    if (shown === null || !(await took(cx, terminal, step, shown, type(terminal, step.line)))) {
+      return step.took === "forked"
+        ? { title: "Fork not finished", body: "The copy still shows the same conversation: Antigravity didn't confirm /fork. Type /fork in it before you send it anything, or close it." }
+        : { title: "Forked, but not named", body: `The copy kept the old name. To name it, type: ${step.line}` };
+    }
+  }
+  return null;
+}
+
+// The copy's screen once its agent reports itself in the pane, isn't working and shows an empty
+// box; null when it doesn't within a minute, or the pane closed.
+async function readyFor(cx, terminal, kind) {
+  for (let i = 0; i < 120; i++) {
+    const pane = panes().find((x) => x.terminal === terminal);
+    if (!pane) return null;
+    if (agentOf(pane) === kind && pane.status !== "working") {
+      const text = await screen(terminal);
+      if (boxReady(kind, text)) return text;
+    }
+    await cx.sleep(500);
+  }
+  return null;
+}
+
+// Whether a line being typed (`typing`: type's promise) took within 15 s: agy answered /fork, or
+// the copy shows its new name. Not when hc couldn't type it.
+async function took(cx, terminal, step, before, typing) {
+  const had = forks(before);
+  let failed = false;
+  typing.then((ok) => { failed = !ok; });
+  for (let i = 0; i < 30; i++) {
+    await cx.sleep(500);
+    const pane = panes().find((x) => x.terminal === terminal);
+    if (failed || !pane) return false;
+    if (step.took === "named" && sessionName(pane) === step.name) return true;
+    const text = await screen(terminal);
+    if (step.took === "forked" ? forks(text) > had : renamedTo(text, step.name)) return true;
+  }
+  return false;
+}
+
+async function screen(terminal) {
+  try { return String(JSON.parse((await hc(["read", terminal, "--json"])).stdout || "{}").text ?? ""); } catch { return ""; }
+}
+
+// Types one line and presses enter, as a person would, never as a message from an hc terminal
+// (<hc from=…>): Herdr's environment has no HC_TERMINAL_ID, and this makes sure of it. Whether hc
+// typed it. hc's send then waits five seconds more to see whether a turn started (a slash command
+// starts none), so took() watches the line's effect instead of waiting for this.
+const SEND = 'unset HC_TERMINAL_ID; H=$(command -v hc) || H="$HOME/.local/bin/hc"; exec "$H" send --json "$1" "$2"';
+function type(terminal, line) {
+  return exec("/bin/sh", ["-c", SEND, "sh", terminal, line], { timeout: 60000 }).then((r) => r.code === 0, () => false);
 }
 
 export default class Pane extends View {
@@ -129,11 +224,12 @@ export default class Pane extends View {
     this.forking = true;
     cx.notify();
     cx.spawn(async (cx) => {
-      let why;
-      try { why = await startFork(p); } catch (e) { why = String(e?.message ?? e); }
+      let out;
+      try { out = await startFork(p, cx); } catch (e) { out = String(e?.message ?? e); }
       this.forking = false;
       cx.notify();
-      if (why) notify({ title: "Couldn't fork", body: why, level: "warning" });
+      if (typeof out === "string") notify({ title: "Couldn't fork", body: out, level: "warning" });
+      else if (out) notify({ ...out, level: "warning" });
     });
   }
 
@@ -147,7 +243,7 @@ export default class Pane extends View {
     const pane = p.pane;
     const bottom = paneFrame(layout())?.header?.position === "bottom";
     const split = Boolean(p.terminal) && panes().filter((x) => x.tab === p.tab).length > 1;
-    const claude = Boolean(p.terminal) && (p.program?.key === "claude" || p.app === "claude-code");
+    const agent = Boolean(p.terminal) && agentOf(p) !== null;
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
@@ -167,7 +263,7 @@ export default class Pane extends View {
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
-      .when(this.hovered && claude, el => el
+      .when(this.hovered && agent, el => el
         .child(this.button(t, `ph-fork-${pane}`, "fork", "Fork: a copy of this conversation, beside it", (cx) => this.fork(p, cx))
           .when(this.forking, b => b.opacity(0.4))))
       .when(this.hovered && split, el => el

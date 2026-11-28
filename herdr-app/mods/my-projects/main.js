@@ -1,9 +1,10 @@
 // Projects: the top-left list, by project. A project is a list of directories, on any
 // machine; a conversation (an agent) belongs to the project holding the directory it runs
 // in or its nearest parent, else it waits in Unsorted. A group shows a pill per directory,
-// folded until clicked; an open pill's path has a + that starts Claude in that directory.
-// Click a project's row to fold or unfold it; the + at its right makes a new directory for it
-// (on any machine: made there, added to the project, Claude started in it). ⌥1–⌥9 show a
+// folded until clicked; an open pill's path has a + that starts an agent in that directory
+// (Claude, Codex or Antigravity: a menu). Click a project's row to fold or unfold it; the + at
+// its right makes a new directory for it (on any machine: made there, added to the project, the
+// agent picked there started in it). ⌥1–⌥9 show a
 // project's tabs in the tab bar (mods/my-tabs, grouped by these directories), as does focusing
 // one of its conversations. Drag a pill among its group's pills to reorder them, or onto
 // another group to move its directory there; right-click it to move it (into a project, a new
@@ -15,13 +16,14 @@
 //
 // Kept in shared state: "my-projects.state" ({ projects: [{ name, dirs }], loose }; see
 // model.js), "my-projects.icons" (each project's icon), "my-projects.order" (the projects'
-// dragged order) and "my-projects.pills" (the pills' dragged order: directory keys, one
-// list for all groups). This copy's localStorage: folds, open pills, when each agent last
+// dragged order), "my-projects.pills" (the pills' dragged order: directory keys, one list for
+// all groups) and "my-projects.agent" (the agent picked last, New directory's first pick). This
+// copy's localStorage: folds, open pills, when each agent last
 // changed state, each project's last-used pane. The same mod draws its popups (props.role).
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { agents, panes, terminals, spaces, focused, run, theme, settings, shared, setShared, openOverlay, closeOverlay, props, layout, home, appHome, readTextFile, nextCommand, exec, hc, window, setWindowTitle, checking } from "herdr";
+import { agents, panes, terminals, spaces, focused, run, theme, settings, shared, setShared, openOverlay, closeOverlay, props, layout, home, appHome, readTextFile, nextCommand, exec, hc, window, setWindowTitle, checking, knownAgents } from "herdr";
 import { COLORS, COLOR_NAMES, GLYPHS, assignIcon, withIcons, group, ownerOf, moveDir, addDir, agentsRunOn, splitTyped, matchDirs, completeWith, focusedPill, addProject, deleteProject, renameProject, renameIn, moveTo, place, withGroup, urgent, duration, nameOf, shortPath, splitDir, dirKey, baseName, isHome, tabsOf, tabProject, tabGroups, landing, withDirColors, agentKeys, runsAgent, noteStatus, starters, filedPane, LOCAL_KEY } from "./model.js";
 import { windowTitle } from "./title.js";
 
@@ -184,19 +186,60 @@ const iconOf = (name) => (shared(ICONS) ?? {})[name] ?? assignIcon(name);
 const homeOf = (machine) => (machine ? null : home());
 const where = (key) => { const d = splitDir(key); return `${d.machine ?? localName()} · ${shortPath(d.path, homeOf(d.machine))}`; };
 
-// Starts Claude in a directory on a machine: a new tab in the given space, else the machine's
-// first space, else a new space there. On a login node (model.js agentsRunOn: Vista's) it opens
-// a terminal there instead.
-function openIn(machine, path, space = null) {
+// The agents a directory's + and New directory offer, by Herdr's program keys, and how each
+// starts when Herdr's own list of a machine's agents (KNOWN) hasn't said yet.
+const OFFER = [
+  { key: "claude", name: "Claude Code", run: ["claude"], icon: "icons/claude.svg", tint: false },
+  { key: "codex", name: "Codex", run: ["codex", "--no-daemon"], icon: "icons/codex.svg", tint: false },
+  { key: "antigravity", name: "Antigravity", run: ["agy"], icon: "icons/antigravity.svg", tint: false },
+];
+const AGENT = "my-projects.agent"; // the key of the agent picked last
+// Herdr's last word on each machine's agents (knownAgents: name, icon, `run`, installed), as its
+// + menu (mods/new-menu) keeps it: { machine (this computer: "") → list }.
+const KNOWN = "new-menu.agents";
+
+// OFFER on a machine, with what Herdr knows of each there. installed: null until it has checked.
+function offers(machine) {
+  const known = (shared(KNOWN) ?? {})[machine ?? ""] ?? [];
+  return OFFER.map((o) => {
+    const k = known.find((a) => a?.key === o.key);
+    return k ? { ...o, name: k.name || o.name, run: k.run?.length ? k.run : o.run, icon: k.icon || o.icon, tint: Boolean(k.tint), installed: Boolean(k.installed) }
+      : { ...o, installed: null };
+  });
+}
+
+// Asks Herdr again which agents a machine has (it checks at most once a minute per machine) and
+// keeps the answer where its + menu does. A machine that can't be asked keeps what was known.
+async function checkAgents(machine) {
+  try {
+    const list = await knownAgents({ on: machine ?? null });
+    const all = shared(KNOWN) ?? {};
+    if (JSON.stringify(all[machine ?? ""]) !== JSON.stringify(list)) setShared(KNOWN, { ...all, [machine ?? ""]: list });
+  } catch {}
+}
+
+// Starts an agent (an OFFER key; Claude when none is given) in a directory on a machine: a new
+// tab in the given space, else the machine's first space, else a new space there. On a login
+// node (model.js agentsRunOn: Vista's) it opens a terminal there instead.
+function openIn(machine, path, space = null, agent = "claude") {
   const at = space ?? spaces().find((s) => (s.machine ?? null) === machine)?.id;
-  const known = (shared("new-menu.agents") ?? {})[machine ?? ""] ?? [];
-  const argv = agentsRunOn(machine) ? known.find((a) => a.key === "claude")?.run ?? ["claude"] : null;
+  const list = offers(machine), argv = agentsRunOn(machine) ? (list.find((a) => a.key === agent) ?? list[0]).run : null;
   const opts = { folder: path, ...(argv ? { argv } : {}) };
   if (at) run("tab.new", { space: at, ...opts });
   else run("space.new", { machine: machine ?? "", ...opts });
 }
-// A pill's +: in the space its conversations are in (one on its machine: a kept worker's runs on another).
-const newSession = (pill) => openIn(pill.machine, pill.path, pill.convs.find((c) => c.space && (c.runsOn ?? null) === (pill.machine ?? null))?.space);
+// The agent picked: started, and remembered for New directory.
+function startAgent(machine, path, space, agent) {
+  if ((shared(AGENT) ?? "claude") !== agent) setShared(AGENT, agent);
+  openIn(machine, path, space, agent);
+}
+// A pill's +: in the space its conversations are in (one on its machine: a kept worker's runs on
+// another). A menu of the agents to start; on a login node, a terminal at once.
+const pillSpace = (pill) => pill.convs.find((c) => c.space && (c.runsOn ?? null) === (pill.machine ?? null))?.space ?? null;
+function newSession(pill) {
+  if (!agentsRunOn(pill.machine)) return openIn(pill.machine, pill.path, pillSpace(pill));
+  popup({ role: "agents", machine: pill.machine, path: pill.path, space: pillSpace(pill) }, 236, AGENTS_H);
+}
 
 // A directory made for a project (model.js addDir); its pill goes last there.
 function addDirTo(key, to) {
@@ -213,6 +256,7 @@ const LIST = 'p=$1\ncase $p in "" | "~") p=$HOME ;; "~/"*) p=$HOME/${p#"~/"} ;; 
 const LOADING = "loading", MISSING = "missing", FAILED = "failed";
 const ROWS = 6; // path suggestions in view at once: the list holds every match and scrolls
 const NEWDIR_KEYS = "MyProjectsNewDir"; // the dialog's key context: its Tab, ↑ and ↓
+const AGENT_ROW = 14 + 15 + 7 + 26; // New directory's Agent label and chips
 
 // Picking a project (null: Unsorted) shows its tabs in the tab bar: its last-used pane gets
 // focus, else its first tab's; with no tabs, the bar shows it empty until focus moves.
@@ -229,6 +273,7 @@ function pickProject(name, last) {
 const popup = (p, width, height) => openOverlay({ mod: MOD, kind: "popup", width, height, props: p });
 const ICON_H = 10 + 22 + 8 + 1 + 8 + (4 * 30 + 3 * 2) + 8 + 26 + 10;
 const openIcon = (project) => popup({ role: "icon", project }, 196, ICON_H);
+const AGENTS_H = 5 + 26 + OFFER.length * 30 + 5; // the + menu: a heading, then a row per agent
 // What a directory's menu offers: the projects it isn't in, and whether it's in one.
 function dirTargets(key) {
   const s = state(), from = ownerOf(key, s.projects, s.loose);
@@ -246,7 +291,7 @@ const openRename = (project) => openOverlay({ mod: MOD, kind: "dialog", width: 3
 // The New directory dialog: a row of machines (about six fit; more wrap onto another row) and
 // room for ROWS path suggestions.
 const openNewDir = (project) => openOverlay({ mod: MOD, kind: "dialog", width: 420,
-  height: 296 + ROWS * 26 + 32 * (Math.ceil((1 + (shared(MACHINES) ?? []).length) / 6) - 1), props: { role: "newdir", project } });
+  height: 296 + AGENT_ROW + ROWS * 26 + 32 * (Math.ceil((1 + (shared(MACHINES) ?? []).length) / 6) - 1), props: { role: "newdir", project } });
 // Deleting goes through Herdr's own confirm dialog, which runs "my-projects.delete <name>".
 function askDelete(name) {
   const n = projectsNow().projects.find((p) => p.name === name)?.pills.length ?? 0;
@@ -327,6 +372,10 @@ export default class Projects extends View {
         if (verb === "new") openNew();
         else if (verb === "icon" && arg) openIcon(arg);
         else if (verb === "menu" && arg) openProject(arg);
+        // For key bindings and tests: a project's New directory dialog; a directory's + menu
+        // (by its key, "machine|path", this computer's machine empty).
+        else if (verb === "newdir" && arg) openNewDir(arg);
+        else if (verb === "agents" && arg.includes("|")) { const d = splitDir(arg); newSession({ machine: d.machine, path: d.path, convs: [] }); }
         else if (verb === "delete" && arg) { save(deleteProject(state(), arg)); this.forget(arg); }
         // From the rename dialog: ["old name", "new name"].
         else if (verb === "rename" && arg) { try { const [from, to] = JSON.parse(arg); this.rename(String(from), String(to)); } catch {} }
@@ -613,15 +662,15 @@ export default class Projects extends View {
     return div().absolute().left(mid / z - 1).top(r.y / z + 2).w(2).h(r.h / z - 4).rounded(1).bg(ring);
   }
 
-  // An open pill's full path, with a + that starts Claude there (on Vista: a terminal, see
-  // openIn). Right-click: its directory's menu.
+  // An open pill's full path, with a + that starts an agent there, picked from a menu (on
+  // Vista: a terminal, see openIn). Right-click: its directory's menu.
   pathRow(t, pl) {
     return h_flex().id(`path-${hash(pl.key)}`).h(20).flex_none().pl(35).pr(2).gap(6).items_center()
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openDirMenu(pl.key); })
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(shortPath(pl.path, homeOf(pl.machine))))
       .child(div().id(`new-${hash(pl.key)}`).size(20).flex_none().rounded(5).flex().items_center().justify_center()
         .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip(agentsRunOn(pl.machine) ? "New Claude session here" : `New terminal here (Claude can't run on ${pl.machine}'s login node)`)
+        .tooltip(agentsRunOn(pl.machine) ? "New session here: Claude, Codex or Antigravity" : `New terminal here (agents can't run on ${pl.machine}'s login node)`)
         .on_click(() => newSession(pl)).child(svg(chrome("plus")).size(12)));
   }
 
@@ -805,6 +854,8 @@ class Popup {
       // from hc (the last one found shows meanwhile).
       const first = state().projects.find((x) => x.name === p.project)?.dirs?.[0];
       this.on = first ? splitDir(first).machine : null;
+      this.agent = OFFER.some((o) => o.key === shared(AGENT)) ? shared(AGENT) : "claude";
+      this.checkAgents(cx, this.on);
       this.connected = null;
       this.busy = false;
       // Path suggestions: each typed folder's folders, by "machine|folder" (or LOADING,
@@ -838,11 +889,20 @@ class Popup {
         } catch {}
         cx.notify();
       });
-    } else this.handle.focus();
+    } else {
+      this.handle.focus();
+      if (p.role === "agents") this.checkAgents(cx, p.machine);
+    }
+  }
+
+  // Herdr's word on which agents a machine has, asked again (checkAgents); shown when it comes.
+  checkAgents(cx, machine) {
+    cx.spawn(async (cx) => { await checkAgents(machine); cx.notify(); });
   }
 
   // New directory…: makes it on the picked machine (or finds it there), adds it to the
-  // project, and starts Claude in it (a terminal on Vista). A failure stays in the dialog.
+  // project, and starts the picked agent in it (a terminal on Vista). A failure stays in the
+  // dialog.
   // The wait is a task of its own: a handler's cx is gone after an await.
   makeDir(cx) {
     const p = props(), raw = this.input.value().trim(), on = this.on;
@@ -850,6 +910,10 @@ class Popup {
     if (!raw) { this.error = "Type the directory's path."; cx.notify(); return; }
     if (on && this.connected && !this.connected.includes(on)) {
       this.error = `${on} isn't connected: run hc machine login ${on} in a terminal.`; cx.notify(); return;
+    }
+    const agent = offers(on).find((a) => a.key === this.agent);
+    if (agentsRunOn(on) && agent?.installed === false) {
+      this.error = `${agent.name} isn't installed on ${on ?? localName()}: pick another agent.`; cx.notify(); return;
     }
     this.busy = true; this.error = null; cx.notify();
     cx.spawn(async (cx) => {
@@ -864,7 +928,7 @@ class Popup {
         return;
       }
       addDirTo(dirKey(on, path), p.project);
-      openIn(on, path);
+      startAgent(on, path, null, this.agent);
       closeOverlay(p.overlay);
     });
   }
@@ -989,6 +1053,33 @@ class Popup {
         "Back to Unsorted", go(null))));
   }
 
+  // A directory's + menu: which agent starts there; 1–3 pick one too. One the machine doesn't
+  // have says so and does nothing.
+  agentsView(t, p) {
+    const list = offers(p.machine);
+    const go = (a) => { if (a.installed === false) return; closeOverlay(p.overlay); startAgent(p.machine, p.path, p.space, a.key); };
+    const row = (a, i) => {
+      const missing = a.installed === false;
+      return h_flex().id(`ag-${a.key}`).h(30).flex_none().px(8).gap(9).items_center().rounded(7)
+        .text_color(missing ? t.dim : t.foreground).when(!missing, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+        .on_click(() => go(a))
+        .child(h_flex().size(16).flex_none().items_center().justify_center().when(missing, (el) => el.opacity(0.55))
+          .when(Boolean(programIcon(a, 14, t.foreground)), (el) => el.child(programIcon(a, 14, t.foreground))))
+        .child(div().flex_1().min_w(0).truncate().child(a.name))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(missing ? "not installed" : String(i + 1)));
+    };
+    return v_flex().id("agent-menu").track_focus(this.handle).size_full().p(5).bg(t.popover).text_size(12.8)
+      .on_key_down((e, cx) => {
+        esc(e, cx);
+        if (e.modifiers?.control || e.modifiers?.platform || e.modifiers?.alt) return;
+        const a = /^[1-9]$/.test(e.key) ? list[Number(e.key) - 1] : null;
+        if (a) { cx.stop_propagation(); go(a); }
+      })
+      .child(h_flex().h(26).flex_none().px(8).items_center()
+        .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(`New session in ${where(dirKey(p.machine, p.path))}`)))
+      .children(list.map(row));
+  }
+
   projectView(t, p) {
     const name = p.project;
     return v_flex().id("project-menu").track_focus(this.handle).on_key_down(esc).size_full().p(5).bg(t.popover).text_size(12.8)
@@ -1043,16 +1134,30 @@ class Popup {
       return div().id(`nd-${m ?? "local"}`).h(26).px(10).flex().flex_none().items_center().rounded(13).border_1()
         .border_color(on ? ringColor(t) : t.input).bg(on ? t.selected : t.raised).text_size(12)
         .text_color(on ? t.foreground : t.muted).cursor_pointer().when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_click((_e, cx) => { this.on = m; this.error = null; this.select(0); this.refresh(cx); this.input.focus(); cx.notify(); })
+        .on_click((_e, cx) => { this.on = m; this.error = null; this.select(0); this.refresh(cx); this.checkAgents(cx, m); this.input.focus(); cx.notify(); })
         .child(m ?? localName());
     };
+    // An agent's chip: its icon and name; one the machine doesn't have is dimmed and can't be picked.
+    const agents = offers(this.on);
+    const agentChip = (a) => {
+      const on = a.key === this.agent, missing = a.installed === false;
+      return h_flex().id(`nd-agent-${a.key}`).h(26).pl(8).pr(10).gap(6).flex_none().items_center().rounded(13).border_1()
+        .border_color(on ? ringColor(t) : t.input).bg(on ? t.selected : t.raised).text_size(12)
+        .text_color(missing ? t.dim : on ? t.foreground : t.muted)
+        .when(!missing, (el) => el.cursor_pointer().when(!on, (x) => x.hover((s) => s.bg(t.hover))))
+        .when(missing, (el) => el.opacity(0.55).tooltip(`Not installed on ${this.on ?? localName()}`))
+        .on_click((_e, cx) => { if (missing) return; this.agent = a.key; this.error = null; this.input.focus(); cx.notify(); })
+        .when(Boolean(programIcon(a, 13, t.foreground)), (el) => el.child(programIcon(a, 13, t.foreground)))
+        .child(a.name);
+    };
+    const picked = agents.find((a) => a.key === this.agent) ?? agents[0];
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
       .hover((s) => (primary ? s.bg(lift(t, t.solid, 1)).border_color(lift(t, t.solid, 1)) : s.bg(lift(t, t.raised, 0.1)))).on_click(action).child(text);
     const label = (text) => div().pt(14).pb(7).text_size(11.5).text_color(t.dim).child(text);
-    const hint = agentsRunOn(this.on) ? `Made if it isn't there, added to ${p.project}, and Claude starts in it.`
-      : `Made if it isn't there and added to ${p.project}. A terminal opens in it: Claude can't run on ${this.on}'s login node.`;
+    const hint = agentsRunOn(this.on) ? `Made if it isn't there, added to ${p.project}, and ${picked.name} starts in it.`
+      : `Made if it isn't there and added to ${p.project}. A terminal opens in it: agents can't run on ${this.on}'s login node.`;
     const leave = () => { this.gone = true; closeOverlay(p.overlay); };
     const list = this.suggestions(), sel = Math.min(this.sel, Math.max(0, list.length - 1));
     const row = (name, i) => h_flex().id(`nd-sg-${i}`).h(26).flex_none().px(10).gap(8).items_center().rounded(6)
@@ -1071,6 +1176,8 @@ class Popup {
         .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")))
       .child(label("Machine"))
       .child(h_flex().flex_wrap().gap(6).children([null, ...names].map(chip)))
+      .when(agentsRunOn(this.on), (el) => el.child(label("Agent")).child(h_flex().flex_wrap().gap(6).children(agents.map(agentChip))))
+      .when(!agentsRunOn(this.on), (el) => el.child(div().h(AGENT_ROW)))
       .child(label("Path"))
       .child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(ringColor(t)).bg(t.background).text_size(12.8).text_color(t.foreground))
       .child(v_flex().id("nd-list").mt(6).h(ROWS * 26).flex_none().overflow_y_scrollbar().track_scroll(this.listScroll)
@@ -1087,6 +1194,7 @@ class Popup {
     if (p.role === "newdir") return this.newDirView(t, p);
     if (p.role === "icon") return this.iconView(t, p);
     if (p.role === "dir") return this.dirView(t, p);
+    if (p.role === "agents") return this.agentsView(t, p);
     if (p.role === "project") return this.projectView(t, p);
     if (p.role === "blank") return this.blankView(t, p);
     return this.nameView(t, p);

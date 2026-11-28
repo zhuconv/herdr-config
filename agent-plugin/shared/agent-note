@@ -404,7 +404,8 @@ def agy_own(pid=None):
     """Whether this agy is its terminal's own interactive agent: not one in print mode (-p, a
     one-off, such as one a Claude runs through its shell), and none with Claude or Codex above it
     (their $HC_TERMINAL_ID isn't the agy's terminal). Read up the process tree from pid (default:
-    this process's parent)."""
+    this process's parent). The words after -i are its first prompt's (`agy -i "…mkdir -p…"`, as
+    an hc worker's task has), not options."""
     pid, seen = pid or os.getppid(), False
     for _ in range(12):
         if pid <= 1:
@@ -417,8 +418,11 @@ def agy_own(pid=None):
         prog = os.path.basename(words[0])
         if prog == "agy" and not seen:
             seen = True
-            if any(w in ("-p", "--print", "--prompt") or w.startswith(("--print=", "--prompt=")) for w in words[1:]):
-                return False
+            for w in words[1:]:
+                if w in ("-i", "--prompt-interactive") or w.startswith("--prompt-interactive="):
+                    break
+                if w in ("-p", "--print", "--prompt") or w.startswith(("--print=", "--prompt=")):
+                    return False
         elif prog in ("claude", "codex") or "@anthropic-ai/claude-code" in args or " app-server" in " " + args:
             return False
         try:

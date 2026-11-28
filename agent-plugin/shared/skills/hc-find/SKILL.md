@@ -1,6 +1,6 @@
 ---
 name: hc-find
-description: "Find another of the user's Claude or Codex sessions by its name through hc, and read it: where it runs, its address, folder, transcript, screen and recent turns. Use when the user names another session to locate, read or check on, or before sending one a message."
+description: "Find another of the user's Claude, Codex or agy (Antigravity CLI) sessions by its name through hc, and read it: where it runs, its address, folder, transcript, screen and recent turns. Use when the user names another session to locate, read or check on, or before sending one a message."
 ---
 
 # Find a session by name
@@ -25,7 +25,8 @@ For each session the name fits, it prints:
    Part of a name works too. When several fit, all are listed. Pick by what the user said (machine, folder, its work), else ask which. Done when you have one address.
 2. **Read what the user asked about.**
    - `--screen`: what it is doing right now, mid-turn included. With the address, `hc read <address>` shows the same screen.
-   - `--read`: what it said and did, finished turns only.
+   - `--read`: what it said and did, finished turns only. For agy, errors (such as a used-up quota) and compactions show too.
+     A forked agy conversation has no transcript, only agy's database, so only `--screen` reads it.
    - More of the transcript: it is JSONL on that machine. Use `hc exec --on <machine> -- grep …`, or `hc file read --on <machine> <path> --offset … --limit …`.
 3. **Writing to it** (`hc send`, `hc keys`) is for when the user asks you to. Use the address from step 1.
 

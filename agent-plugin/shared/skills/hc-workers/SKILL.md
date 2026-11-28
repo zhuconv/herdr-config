@@ -1,17 +1,17 @@
 ---
 name: hc-workers
-description: "Start and manage Claude or Codex workers on the user's machines through hc. Use when the user hands a task to an agent on another machine; asks about, steers or stops a worker; or a worker's report (`<hc from=…>`) or hc note arrives."
+description: "Start and manage Claude, Codex or agy (Antigravity CLI) workers on the user's machines through hc. Use when the user hands a task to an agent on another machine; asks about, steers or stops a worker; or a worker's report (`<hc from=…>`) or hc note arrives."
 ---
 
 # Workers
 
-The user talks to a **manager** agent most of the time. The manager starts **workers**, Claude or Codex sessions on the user's machines, and the user can open any worker in Herdr and steer it directly. That is why workers are interactive hc terminals, not subagents.
+The user talks to a **manager** agent most of the time. The manager starts **workers**, Claude, Codex or agy (Antigravity CLI) sessions on the user's machines, and the user can open any worker in Herdr and steer it directly. That is why workers are interactive hc terminals, not subagents.
 
 Two words used throughout: a worker **reports** to its manager; the manager or the user **steers** a worker.
 
 Which role you have:
 - Your task says you are a worker: follow the worker rules in your task (`worker.md` here) and stop reading.
-- Otherwise you are the manager: read on. For vista, vista2 and vista3, also read `vista.md`.
+- Otherwise you are the manager, as a Claude, Codex or agy session alike: read on. For vista, vista2 and vista3, also read `vista.md`.
 
 hc's own manual is `hc --skill`. Where it differs from this skill, this skill wins: it holds the user's rules.
 
@@ -43,19 +43,21 @@ hc's own manual is `hc --skill`. Where it differs from this skill, this skill wi
    <goal, scope, what done looks like>
    EOF
    )
-   rules=$(cat ~/.claude/skills/hc-workers/worker.md)
+   rules=$(cat ~/.agents/skills/hc-workers/worker.md)
    task="$goal
 
    ${rules//MANAGER/$me}"
    hc run --bg --on <machine> --cwd <folder> --name <name> --outlive-parent --label worker.manager="$me" \
      -- claude --permission-mode auto -n <name> "$task" | jq -r .address
    # Codex: … -- codex --no-daemon "$task"   (its own session, so Herdr's hook knows its terminal)
+   # agy:   … -- agy --mode auto -i "$task"  (agy takes a first prompt only after -i)
    ```
 
    - It prints the worker's address.
-   - `<name>` is short and unique (a-z 0-9 - _). The user finds the worker by it, under your row in Herdr's Agents list. `claude -n` makes it the session's name too, the one name Herdr's tabs and lists show; a `/rename` later changes it everywhere. Codex has no such option.
+   - `<name>` is short and unique (a-z 0-9 - _). The user finds the worker by it, under your row in Herdr's Agents list. `claude -n` makes it the session's name too, the one name Herdr's tabs and lists show; a `/rename` later changes it everywhere. Codex and agy have no such option; step 3 names an agy worker.
    - `--outlive-parent` keeps the worker running after your session ends. The label lets you list your workers later.
 3. `hc wait <address> --timeout 30`, then `hc read <address>`. Done when the screen shows the worker on the task. Answer a startup dialog, such as folder trust, with `hc keys`.
+   An agy worker: then name it, `env -u HC_TERMINAL_ID hc send <address> "/rename <name>"`. agy takes it mid-turn. With `HC_TERMINAL_ID` set, hc would deliver the line as a message from you, not as a command.
 4. Tell the user the worker's name and address, then end your turn.
 
 **While workers run**
@@ -68,6 +70,7 @@ hc's own manual is `hc --skill`. Where it differs from this skill, this skill wi
 
 ### Caveats
 
-- Start every worker yourself, with `hc run` from your shell. That makes you its parent: you get its notes, it nests under you in the Agents list, and its machine may send to you. A session started any other way (`hcx`, Herdr's +, a tab the user opens) has none of these.
+- Start every worker yourself, with `hc run` from your shell. That makes you its parent: you get its notes, it nests under you in the Agents list, and its machine may send to you. A session started any other way (`hcx`, `hcg`, Herdr's +, a tab the user opens) has none of these.
 - A bare `tN` names a terminal on the machine where hc runs, so workers always get your full `$me`.
 - Keep the goal in the quoted heredoc, so its quotes and `$` reach the worker unchanged.
+- agy is on few machines. Before starting an agy worker on one, check `hc exec --on <machine> -- sh -c 'command -v agy || ls ~/.local/bin/agy'`. Where it's missing, tell the user and offer Claude or Codex.

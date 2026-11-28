@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Find one of the user's Claude or Codex sessions by its name, through hc, and read it.
+"""Find one of the user's Claude, Codex or agy (Antigravity CLI) sessions by its name, through hc,
+and read it.
 
   find.py <name>               where it is: hc address, state, folder, session id, transcript
   find.py <name> --read [N]    and its last N turns from the transcript, text only (default 5)
@@ -81,13 +82,17 @@ def clean(s):
 
 
 def kind(t):
-    """claude-code, codex, or the program's name."""
+    """claude-code, codex, antigravity (agy), or the program's name."""
     argv = (t.get("foreground") or {}).get("argv") or t.get("argv") or ["?"]
     return (t.get("status") or {}).get("app") or os.path.basename(argv[0])
 
 
+def is_agy(k):
+    return "antigravity" in k or k == "agy"
+
+
 def title(t):
-    """The session's own name: Claude Code's terminal title; Codex's is "session | workspace"."""
+    """The session's own name: Claude Code's and agy's terminal title; Codex's is "session | workspace"."""
     raw = str(t.get("title") or "").strip()
     if "codex" in kind(t):
         raw = re.sub(r"\s+\|\s+[^|]+$", "", raw)
@@ -235,11 +240,77 @@ def codex_thread(home, sid, title):
     return sid, newest(found)
 
 
+AGY = "/.gemini/antigravity-cli"  # the Antigravity CLI's records, in the home folder
+
+
+def agy_summaries(home, where, args):
+    """Rows (id, title) of agy's own list of its conversations (conversation_summaries.db), newest first."""
+    try:
+        import sqlite3
+        from urllib.parse import quote
+        db = home + AGY + "/conversation_summaries.db"
+        if not os.path.isfile(db):
+            return []
+        c = sqlite3.connect("file:%s?mode=ro" % quote(db), uri=True, timeout=1)
+        try:
+            q = "select conversation_id, title from conversation_summaries where %s order by last_modified_time desc"
+            return c.execute(q % where, args).fetchall()
+        finally:
+            c.close()
+    except Exception:
+        return []
+
+
+def agy_open(pid):
+    """The conversations an agy process holds open: its presence/<id>.lock files."""
+    names = []
+    for fd in glob.glob("/proc/%d/fd/*" % pid) if pid else ():
+        try:
+            names.append(os.readlink(fd))
+        except OSError:
+            pass
+    if pid and not names:
+        try:
+            names.append(subprocess.run(["lsof", "-p", str(pid), "-Fn"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        universal_newlines=True, timeout=10).stdout)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return sorted(set(re.findall(r"presence/([0-9a-f-]{36})\.lock", "\n".join(names))))
+
+
+def agy_probe(home, a):
+    """An agy conversation's id and transcript. The id: what hc knows (the hook's note.session),
+    else the one its process holds open (of several, the one with the terminal's title), else the
+    newest with that title. The transcript: brain/<id>/.system_generated/logs/transcript_full.jsonl,
+    else transcript.jsonl beside it. A conversation with neither, only its database
+    (conversations/<id>.db), as agy keeps a fork, comes back with that database as "db"."""
+    sid, cwd, title = a.get("session") or "", a.get("cwd") or "", a.get("title") or ""
+    if not sid:
+        held = agy_open(a.get("pid"))
+        named = [r[0] for r in agy_summaries(home, "title = ?", (title,))] if title else []
+        sid = next((c for c in named if c in held), "") or (held[0] if held else named[0] if named else "")
+    safe = re.sub(r"[^A-Za-z0-9-]", "", sid)
+    logs = home + AGY + "/brain/" + safe + "/.system_generated/logs/"
+    path = next((logs + f for f in ("transcript_full.jsonl", "transcript.jsonl") if safe and os.path.isfile(logs + f)), "")
+    out = {"session": sid, "cwd": cwd, "transcript": path}
+    db = home + AGY + "/conversations/" + safe + ".db"
+    if safe and not path and os.path.isfile(db):
+        out["db"] = db
+    return out
+
+
 def probe(a):
     """Its session id, folder and transcript: from what hc knows (a: the hook's note.session),
     else from the agent's own records on this machine."""
     home, k = os.path.expanduser("~"), a["kind"]
     sid, cwd, title, path = a.get("session") or "", a.get("cwd") or "", a.get("title") or "", ""
+    if is_agy(k):
+        out = agy_probe(home, a)
+        path = out["transcript"]
+        if path:
+            st = os.stat(path)
+            out.update(size=st.st_size, mtime=st.st_mtime)
+        return out
     if "codex" not in k:
         if not sid and "claude" in k:
             sid, cwd = claude_session(home, a.get("pid"), title, cwd, a.get("since"))
@@ -263,8 +334,10 @@ def noise(text):
 
 def turns(path, n, offset):
     """The last n prompts and the replies after each, as text; times at `offset` minutes from UTC
-    (the caller's clock)."""
+    (the caller's clock). agy's errors (ERROR_MESSAGE, such as a quota running out) and
+    compactions (CHECKPOINT) show where they came."""
     codex = os.path.basename(path).startswith("rollout-")
+    agy = os.path.basename(path) in ("transcript_full.jsonl", "transcript.jsonl")
     msgs, steps = [], 0
     with open(path, errors="replace") as f:
         for line in f:
@@ -273,7 +346,21 @@ def turns(path, n, offset):
             except ValueError:
                 continue
             role = text = None
-            if codex:
+            ts = d.get("timestamp")
+            if agy:
+                k, c, ts = d.get("type"), d.get("content"), d.get("created_at")
+                c = c if isinstance(c, str) else ""
+                if k == "USER_INPUT":
+                    asked = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", c, re.S)
+                    role, text = "user", asked.group(1) if asked else c
+                elif k == "PLANNER_RESPONSE":
+                    role, text = "assistant", c
+                    steps += len(d.get("tool_calls") or [])
+                elif k == "ERROR_MESSAGE":
+                    role, text = "error", str(d.get("error") or c or "(no message)")
+                elif k == "CHECKPOINT":
+                    role, text = "compacted", "(the conversation was compacted here: agy goes on from a summary of the turns above)"
+            elif codex:
                 p = d.get("payload") or {}
                 if d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
                     role = p["role"]
@@ -295,14 +382,14 @@ def turns(path, n, offset):
             if role == "assistant" and msgs and msgs[-1][0] == "assistant":
                 msgs[-1][2] += "\n\n" + text.strip()
             else:
-                msgs.append([role, d.get("timestamp"), text.strip()])
+                msgs.append([role, ts, text.strip()])
     users = [i for i, m in enumerate(msgs) if m[0] == "user"]
     start = users[-n] if len(users) >= n else 0
     if start:
         print("(%d earlier prompts left out)\n" % (len(users) - n))
-    agent = "codex" if codex else "claude"
+    agent = "codex" if codex else "agy" if agy else "claude"
     for role, ts, text in msgs[start:]:
-        who = agent if role == "assistant" else "hc note" if text.startswith("<hc") else "user"
+        who = agent if role == "assistant" else role if role in ("error", "compacted") else "hc note" if text.startswith("<hc") else "user"
         if len(text) > 2400:
             text = text[:1600] + "\n  …[%d chars left out]…\n" % (len(text) - 2400) + text[-800:]
         print("── %s · %s\n%s\n" % (who, when(ts, offset), text))
@@ -370,7 +457,10 @@ def show(t, ts):
     if info.get("transcript"):
         age = datetime.datetime.now().timestamp() - info["mtime"]
         print("  transcript  %s:%s  (%.1f MB, written %s ago)" % (machine, info["transcript"], info["size"] / 1e6, ago(age)))
-    elif "claude" in prog or "codex" in prog:
+    elif info.get("db"):
+        print("  transcript  none: agy keeps this conversation only in its database, %s:%s, as it does a"
+              " fork; --screen still reads it" % (machine, info["db"]))
+    elif "claude" in prog or "codex" in prog or is_agy(prog):
         print("  transcript  not found (no session id for it); --screen still reads it")
     return info
 
@@ -418,6 +508,8 @@ def main(argv):
         code, out, err = hc(["read", t["address"], "--lines", str(screen)])
         print("Its screen, with %d lines above:\n\n%s" % (screen, (out or err).rstrip()))
     if read is not None:
+        if info.get("db"):
+            sys.exit("No transcript to --read: agy keeps this conversation only in its database, as it does a fork. --screen shows it.")
         if not info.get("transcript"):
             sys.exit("No transcript found to --read; --screen shows it.")
         offset = time.localtime().tm_gmtoff // 60

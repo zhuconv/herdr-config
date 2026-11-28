@@ -1,9 +1,31 @@
-// my-pane: Fork, a copy of the Claude conversation a pane shows, started beside it. The copy is
-// `claude --resume <session> --fork-session`, Claude Code's own way to branch off a session that
-// runs elsewhere (in another terminal, or in the background): it gets a new id, so the two never
-// share one session. A Claude the pane only shows, running on another host (a cluster compute
-// node, reached through ssh or idev), is copied on that host: see elsewhere and remoteArgv.
+// my-pane: Fork, a copy of the conversation a pane shows, started beside it: Claude Code's, Codex's
+// or Antigravity's (agy), each by the agent's own way to branch off a conversation that runs
+// elsewhere, so the two never share one:
+// - Claude: `claude --resume <session> --fork-session -n "<name> (fork)"`.
+// - Codex: `codex fork <thread>`, which copies the thread's name too; `/rename <name> (fork)` is
+//   typed into the copy once its box shows.
+// - agy: `agy --conversation <id>` opens the conversation itself, then `/fork` typed into it moves
+//   it to a copy, as agy advises ("Conversation already open … Use /fork to continue here
+//   separately"), and `/rename <name> (fork)` names the copy. Nothing is renamed before agy says
+//   "Forked conversation.": until then the copy still shows the conversation itself.
+// The copy keeps the flags that set how the session runs: model, permissions, sandbox, a session's
+// own settings (my-tabs reopen.js keeps the same when an agent starts again).
+// Claude's session comes from Claude Code's own records (FIND), Codex's and agy's from the labels
+// the hook (agent-plugin/shared/agent-note) puts on the pane. A conversation the pane only shows,
+// running on another host (a cluster compute node, reached through ssh or idev), is copied on
+// that host: see noted and remoteArgv.
 // Pure but FIND, a shell script for exec (node test: .dev/test/fork.test.mjs).
+
+// The agent a pane shows, by what the agent reports (OSC 7501 `app`, which reaches the pane through
+// ssh too), else by the pane's program: "claude", "codex", "agy" or null.
+export function agentOf(p) {
+  const app = String(p?.app ?? "").toLowerCase();
+  if (app.includes("claude")) return "claude";
+  if (app.includes("codex")) return "codex";
+  if (app.includes("antigravity")) return "agy";
+  const key = p?.program?.key;
+  return key === "claude" ? "claude" : key === "codex" ? "codex" : key === "antigravity" ? "agy" : null;
+}
 
 // Which session a pane's foreground program (`hc get`: foreground.argv) shows: { attach: <x> }
 // for `claude attach <x>` (a background session: its id, the start of it, or its name),
@@ -65,30 +87,130 @@ export function forkName(name) {
   return m ? `${m[1]} (fork ${Number(m[2] ?? 1) + 1})` : `${s} (fork)`;
 }
 
-// The command that starts the copy. Unnamed, it would take the session's own name.
-export function forkArgv(found) {
-  const name = forkName(found?.name);
-  return ["claude", "--resume", found.session, "--fork-session", ...(name ? ["-n", name] : [])];
+// The flags a copy keeps, by agent: a value-taking flag (pair) keeps its value, given after it or
+// after "=". Codex's --no-daemon isn't among them: every copy of a Codex gets it (forkArgv).
+const FLAGS = {
+  claude: { pair: ["--model", "--permission-mode", "--settings"], single: ["--dangerously-skip-permissions"] },
+  codex: { pair: ["-m", "--model", "-s", "--sandbox", "-a", "--ask-for-approval", "-p", "--profile", "-c", "--config"], single: ["--full-auto", "--dangerously-bypass-approvals-and-sandbox"] },
+  agy: { pair: ["--model", "--mode", "--effort", "--settings"], single: ["--dangerously-skip-permissions", "--sandbox"] },
+};
+
+// The flags in an agent's own command line (`hc get`: foreground.argv, exact, unlike ps) that its
+// copy keeps; none when the command line isn't that agent's (ssh, a shell). The agent's program
+// comes first, or second after an interpreter (`node …/codex`).
+export function keptFlags(kind, argv) {
+  const f = FLAGS[kind];
+  if (!f || !Array.isArray(argv)) return [];
+  const at = argv.findIndex((a, i) => i < 2 && String(a).split("/").pop() === kind);
+  if (at < 0) return [];
+  const out = [];
+  for (let i = at + 1; i < argv.length; i++) {
+    const a = String(argv[i]);
+    const [flag, value] = a.split(/=(.*)/s);
+    if (f.single.includes(a)) out.push(a);
+    else if (f.pair.includes(a)) { if (i + 1 < argv.length) out.push(a, String(argv[++i])); }
+    else if (value !== undefined && f.pair.includes(flag)) out.push(a);
+  }
+  return out;
 }
 
-// Where the hook (agent-plugin/shared/agent-note) says the pane's conversation runs when that is another host
-// than the pane's machine, a compute node the pane shows through ssh or idev: its labels
-// note.session, note.host and note.cwd as { session, host, cwd }. null when they don't say so.
-export function elsewhere(labels) {
+// The command that starts the copy: { kind, session, name, flags } → argv. Claude's copy is named
+// as it starts (unnamed, it would take the session's own name); Codex's and agy's once they run
+// (forkSteps). Codex's runs its session itself (--no-daemon), so the hook labels its pane and the
+// copy can be forked in turn.
+export function forkArgv(found) {
+  const flags = found.flags ?? [];
+  if (found.kind === "codex") return ["codex", "fork", "--no-daemon", ...flags, found.session];
+  if (found.kind === "agy") return ["agy", "--conversation", found.session, ...flags];
+  const name = forkName(found.name);
+  return ["claude", "--resume", found.session, "--fork-session", ...(name ? ["-n", name] : []), ...flags];
+}
+
+// What is typed into the copy once it runs, in order, each once its box shows empty: agy's /fork,
+// then the copy's name for Codex and agy (none without a name to give). `took` says how a line
+// shows it took: "forked" (agy answers "Forked conversation."), "named" (the copy's title, or
+// agy's answer, shows the name).
+export function forkSteps(kind, name) {
+  const fork = forkName(name);
+  const rename = fork && kind !== "claude" ? [{ line: `/rename ${fork}`, took: "named", name: fork }] : [];
+  return kind === "agy" ? [{ line: "/fork", took: "forked" }, ...rename] : rename;
+}
+
+/** A border of an agent's box; Claude's top one may carry the session's name: "──── api-fix ─". */
+const RULE = /^\s*─{4,}.*─\s*$/;
+
+/** What Claude's or agy's input box holds on this screen, without its ❯ or > (as my-tabs
+ *  rename.js reads it): the lines between the last two rules, the first starting with ❯ or >.
+ *  null when no box shows (a menu, a dialog). */
+export function boxOf(screen) {
+  const lines = String(screen ?? "").split("\n");
+  const rules = [];
+  for (let i = lines.length - 1; i >= 0 && rules.length < 2; i--) if (RULE.test(lines[i])) rules.push(i);
+  if (rules.length < 2) return null;
+  const inner = lines.slice(rules[1] + 1, rules[0]);
+  if (!/^\s*[❯>]/.test(inner[0] ?? "")) return null;
+  return inner.join("\n").replace(/^\s*[❯>]\s?/, "");
+}
+
+/** What an empty Codex box shows (agent-note's CODEX_HINTS). */
+const CODEX_HINTS = ["Ask Codex to do anything", "Ask a follow-up question"];
+
+/** Whether the agent's box shows on this screen and holds nothing, so a line typed now is the
+ *  only thing sent. An empty box may show a hint: agy's mode ("Auto mode: … (shift+tab to
+ *  cycle)"), Claude's example (`Try "…"`), Codex's CODEX_HINTS. Codex's box is its last › line
+ *  among the screen's last lines (a dialog or menu hides it, and marks its rows with › too). */
+export function boxReady(kind, screen) {
+  if (kind === "codex") {
+    const lines = String(screen ?? "").split("\n").filter((l) => l.trim()).slice(-8);
+    const box = lines.reverse().find((l) => l.trimStart().startsWith("›"));
+    return box !== undefined && ["", ...CODEX_HINTS].includes(box.trim().slice(1).trim());
+  }
+  const box = boxOf(screen);
+  if (box === null) return false;
+  const s = box.trim();
+  return s === "" || /^Try "[^"\n]*"$/.test(s) || /^[\w-]+ mode: [^\n]*\(shift\+tab to cycle\)$/.test(s);
+}
+
+/** How many times agy's answer to /fork shows on this screen. */
+export function forks(screen) {
+  return String(screen ?? "").split("\n").filter((l) => /^\s*(?:⎿\s*)?Forked conversation\b/.test(l)).length;
+}
+
+/** Whether agy's answer to a /rename on this screen gave this name. */
+export function renamedTo(screen, name) {
+  return String(screen ?? "").split("\n").some((l) => l.replace(/^\s*(?:⎿\s*)?/, "").trimEnd() === `Conversation renamed to: ${name}`);
+}
+
+const ID = /^[0-9a-f][0-9a-f-]{7,}$/i;
+const HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
+
+// The conversation the hook (agent-plugin/shared/agent-note) says the pane shows, from its labels
+// note.session, note.cwd and note.host: { session, cwd, host }. host: null when it runs on the
+// pane's own machine, else the host it runs on, a compute node the pane shows through ssh or idev.
+// null when the labels name no conversation, or a host no ssh should be given.
+export function noted(labels) {
   const l = labels && typeof labels === "object" ? labels : {};
   const session = String(l["note.session"] ?? ""), host = String(l["note.host"] ?? "");
-  if (!/^[0-9a-f][0-9a-f-]{7,}$/i.test(session) || !/^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(host)) return null;
-  return { session, host, cwd: String(l["note.cwd"] ?? "") || null };
+  if (!ID.test(session) || (host && !HOST.test(host))) return null;
+  return { session, cwd: String(l["note.cwd"] ?? "") || null, host: host || null };
+}
+
+// noted, only for a conversation on another host: Claude's way to a Claude that its pane only
+// shows (its program is ssh, not claude).
+export function elsewhere(labels) {
+  const at = noted(labels);
+  return at?.host ? at : null;
 }
 
 const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 // The command for a copy on another host, run in a new terminal on the pane's machine: ssh there
-// (-t: Claude needs a terminal) and start the copy in a login shell, in the conversation's folder.
-// The terminal's id and this machine's name go along (HC_TERMINAL_ID, HC_VIA), so the copy's hook
-// labels its own pane, through ssh back here, and the copy can be forked in turn.
-export function remoteArgv(host, found) {
-  const start = `${found.cwd ? `cd ${sq(found.cwd)} && ` : ""}exec ${forkArgv(found).map(sq).join(" ")}`;
+// (-t: the agent needs a terminal) and start the copy (argv) in a login shell, in the
+// conversation's folder. The terminal's id and this machine's name go along (HC_TERMINAL_ID,
+// HC_VIA), so the copy's hook labels its own pane, through ssh back here, and the copy can be
+// forked in turn.
+export function remoteArgv(host, argv, cwd) {
+  const start = `${cwd ? `cd ${sq(cwd)} && ` : ""}exec ${argv.map(sq).join(" ")}`;
   const line = `exec ssh -t -o StrictHostKeyChecking=accept-new "$1" "HC_TERMINAL_ID=$HC_TERMINAL_ID HC_VIA=$(hostname -s) bash -lic $2"`;
   return ["/bin/sh", "-c", line, "sh", host, sq(start)];
 }

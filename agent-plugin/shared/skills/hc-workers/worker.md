@@ -32,5 +32,5 @@ You are a worker: a manager agent started you through hc, and the user can step 
     ```
 
     Then carry on as after any report. The file stays as a record.
-- When your permission checks (Claude's auto mode, Codex's auto review) block a risky action and there's no safe way around it, report the block and wait.
+- When your permission checks (Claude's auto mode, Codex's auto review, agy's auto mode) block a risky action and there's no safe way around it, report the block and wait.
 - When you need another agent, on this machine or another, ask your manager.
