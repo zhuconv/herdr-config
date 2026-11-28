@@ -8,8 +8,8 @@
   `artifact-capabilities` skill (skillOverrides), and allows `mcp__artifact-site__*`,
   `Bash(artifact-site:*)` and `Bash(artifact-md:*)`.
 - The Unified Artifacts section (when to publish without being asked, and how) in
-  ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md and agy's ~/.gemini/config/AGENTS.md (where each
-  agent's folder exists; also ~/.gemini/GEMINI.md, the Gemini CLI's, where it is already there).
+  ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md and ~/.gemini/GEMINI.md (where each agent's folder
+  exists; agy reads that one as a global rule file).
 
 install.sh runs it here, and on another machine through `hc exec --on <m> -i -- python3 -`.
 Idempotent: leaves a <file>.bak-<time> copy only when a file actually changes, and stores no
@@ -225,14 +225,10 @@ def setup_antigravity(block: str) -> None:
         _save_json(mcp_path, mcp_cfg, 0o644)
         changed.append(mcp_path)
 
-    # agy reads its global rules from ~/.gemini/config/ (AGENTS.md there); ~/.gemini/GEMINI.md
-    # is the Gemini CLI's, kept current only where an earlier run put the section there.
-    if _ensure_rule_section(os.path.join(gemini_dir, "config", "AGENTS.md"), block):
-        changed.append(os.path.join(gemini_dir, "config", "AGENTS.md"))
-    legacy = os.path.join(gemini_dir, "GEMINI.md")
-    if os.path.exists(legacy) and MARKER in open(legacy, encoding="utf-8").read():
-        if _ensure_rule_section(legacy, block):
-            changed.append(legacy)
+    # agy loads ~/.gemini/GEMINI.md (which the Gemini CLI reads too) and ~/.gemini/config/AGENTS.md
+    # as global rules, both every time, so the section goes in one of them only.
+    if _ensure_rule_section(os.path.join(gemini_dir, "GEMINI.md"), block):
+        changed.append(os.path.join(gemini_dir, "GEMINI.md"))
 
     if changed:
         print("agy: artifact-site configured in " + ", ".join(changed))

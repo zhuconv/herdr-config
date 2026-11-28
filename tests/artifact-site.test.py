@@ -58,9 +58,9 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
             agy_mcp = json.loads((home / ".gemini/config/mcp_config.json").read_text(encoding="utf-8"))
             self.assertIn("artifact-site", agy_mcp["mcpServers"])
             self.assertEqual(st["skillOverrides"], {"artifact-capabilities": "off"})
-            # agy reads its global rules from ~/.gemini/config/AGENTS.md, not the Gemini CLI's GEMINI.md.
-            self.assertIn("# Unified Artifacts", (home / ".gemini/config/AGENTS.md").read_text(encoding="utf-8"))
-            self.assertFalse((home / ".gemini/GEMINI.md").exists())
+            # agy loads ~/.gemini/GEMINI.md and ~/.gemini/config/AGENTS.md alike: the section goes in one.
+            self.assertIn("# Unified Artifacts", (home / ".gemini/GEMINI.md").read_text(encoding="utf-8"))
+            self.assertFalse((home / ".gemini/config/AGENTS.md").exists())
 
             # Second run must be a complete no-op (no stdout, no extra .bak files).
             baks_before = list(home.rglob("*.bak-*"))
@@ -68,17 +68,15 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
             self.assertEqual(r2.stdout.strip(), "")
             self.assertEqual(list(home.rglob("*.bak-*")), baks_before)
 
-    def test_keeps_your_own_choices_and_updates_an_old_gemini_md(self) -> None:
+    def test_keeps_your_own_choices_and_the_rest_of_gemini_md(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp)
             (home / ".claude").mkdir()
             (home / ".gemini/antigravity-cli").mkdir(parents=True)
-            (home / ".gemini/config").mkdir(parents=True)
             (home / ".claude/settings.json").write_text(
                 json.dumps({"skillOverrides": {"artifact-capabilities": "on", "dataviz": "off"}}), encoding="utf-8"
             )
-            (home / ".gemini/config/AGENTS.md").write_text("# Remote machines\n\nKeep me.\n", encoding="utf-8")
-            old_section = "# Unified Artifacts (`Yours` / `artifact-site`)\n\nOld text.\n\n# After\n\nStays.\n"
+            old_section = "# Before\n\nKeep me.\n\n# Unified Artifacts (`Yours` / `artifact-site`)\n\nOld text.\n\n# After\n\nStays.\n"
             (home / ".gemini/GEMINI.md").write_text(old_section, encoding="utf-8")
             env = {**os.environ, "HOME": str(home)}
             for k in ("ARTIFACT_SITE_URL", "ARTIFACT_HUB_URL", "ARTIFACT_SITE_CONFIG_DIR", "CODEX_HOME"):
@@ -86,10 +84,8 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
             subprocess.run(["python3", str(ADD_SCRIPT)], env=env, capture_output=True, text=True, check=True)
             st = json.loads((home / ".claude/settings.json").read_text(encoding="utf-8"))
             self.assertEqual(st["skillOverrides"], {"artifact-capabilities": "on", "dataviz": "off"})
-            rules = (home / ".gemini/config/AGENTS.md").read_text(encoding="utf-8")
-            self.assertTrue(rules.startswith("# Remote machines\n\nKeep me.\n\n# Unified Artifacts"), rules[:80])
-            self.assertIn("Publish without being asked", rules)
             gemini = (home / ".gemini/GEMINI.md").read_text(encoding="utf-8")
+            self.assertTrue(gemini.startswith("# Before\n\nKeep me.\n\n# Unified Artifacts"), gemini[:80])
             self.assertNotIn("Old text.", gemini)
             self.assertIn("Publish without being asked", gemini)
             self.assertTrue(gemini.endswith("\n# After\n\nStays.\n"), gemini[-60:])
