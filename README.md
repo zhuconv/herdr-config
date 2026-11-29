@@ -43,7 +43,7 @@ Projects span machines and directories. The top bar shows one project at a time,
 
 | Feature | What it gives you |
 |---|---|
-| **One name per agent** | Pane headers, tabs, Agents list, `⌃Tab`, and notifications all use the session's real name. Double-click a single-agent Claude or `agy` tab to rename the session itself; new Claude, Codex, and `agy` sessions get a short English name (2–5 words, whatever the prompt's language) that Haiku makes from their first prompt. |
+| **One name per agent** | Pane headers, tabs, Agents list, `⌃Tab`, and notifications all use the session's real name. Double-click a single-agent Claude or `agy` tab to rename the session itself; new Claude, Codex, and `agy` sessions are named from the agent's own auto-title, turned into 2–5 lowercase hyphenated English words (Haiku shortens or translates the titles that need it). |
 | **`⌃Tab` context cards** | Switches across panes in MRU order—including background sessions, shells, and the other half of a split—showing each agent's latest prompt and reply (plus what an awaiting Codex wants to run). |
 | **`⌘G` jump with border halo** | Jumps from any macOS app (via Raycast) to the agent that most recently rang. A color-matched glow spreads around the target pane's outer border and fades so you spot it immediately inside a split tab. |
 | **Resume exited agents (`⌘⇧T`)** | Exiting a standalone agent (`Ctrl+C`, `/exit`, crash) closes its pane cleanly; `⌘⇧T` resumes the conversation in place (`claude --resume`, `agy --conversation`) or jumps to it if already running elsewhere. |

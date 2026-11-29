@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""agent-note's names for Claude sessions (`agent-note claude-name`) and the hook that asks for
-them (agent-plugin/claude/add-agent-note.py). The Haiku call is stubbed: short_name is replaced."""
+"""agent-note's session names: a title an agent gave its session made a short hyphenated English
+name, and for Claude the hook that hands it over (`agent-note claude-name`, added by
+agent-plugin/claude/add-agent-note.py). Haiku is stubbed: haiku() is replaced, and background()
+runs its work at once."""
 from __future__ import annotations
 
 import contextlib
@@ -25,73 +27,136 @@ spec = importlib.util.spec_from_loader("agent_note", loader)
 assert spec
 note = importlib.util.module_from_spec(spec)
 loader.exec_module(note)
+note.background = lambda work: work()
+note.TITLE_WAIT = dict.fromkeys(note.TITLE_WAIT, 0)
 
 
-def prompt_line(text):
-    return json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
+def line(entry: dict) -> str:
+    return json.dumps(entry, ensure_ascii=False) + "\n"
 
 
-class ClaudeNameTest(unittest.TestCase):
+def prompt_line(text: str) -> str:
+    return line({"type": "user", "message": {"role": "user", "content": text}})
+
+
+class Stubbed(unittest.TestCase):
     def setUp(self) -> None:
-        self.calls: list[tuple[str, float]] = []
-        self.answer: str | None = "CSV export"
-        note.short_name = lambda prompt, wait=60: self.calls.append((prompt, wait)) or self.answer
+        self.calls: list[tuple[str, str]] = []
+        self.answer: str | None = "CSV export garbled text"
+        note.haiku = lambda system, message, wait=60: self.calls.append((system, message)) or self.answer
         self.sid = f"s{id(self)}-{self._testMethodName}"
 
-    def run_hook(self, **fields) -> str:
-        event = {"hook_event_name": "UserPromptSubmit", "session_id": self.sid, "transcript_path": "",
-                 "prompt": "把订单导出成 CSV 文件", "source": "user", **fields}
+
+class TitleNameTest(Stubbed):
+    def test_a_short_english_title_is_kept_as_it_is(self) -> None:
+        for title, name in [("webhook retry backoff", "webhook-retry-backoff"),
+                            ("Logging Levels and Output Formats", "logging-levels-output-formats"),
+                            ("Largest Planet in Our Solar System", "largest-planet-solar-system"),
+                            ("Python 3.13 release notes", "python-3.13-release-notes"),
+                            ("scratchpad", "scratchpad")]:
+            self.assertEqual(note.title_name(title), name, title)
+        self.assertEqual(self.calls, [])
+
+    def test_an_answer_is_made_a_name_of_at_most_five_words(self) -> None:
+        for answer, name in [("Postgres 16 MySQL 9 SQLite 3 benchmark", "postgres-mysql-sqlite-benchmark"),
+                             ("Find SSH failure chat logs", "ssh-failure-chat-logs"),
+                             ("Auto-naming for Claude, Codex and agy", "auto-naming-claude-codex-agy"),
+                             ("Antigravity agy edit defects and Gemini harness", "antigravity-agy-edit-defects-gemini"),
+                             ('"OAuth token retry."', "oauth-token-retry")]:
+            self.assertEqual(note.answer_name(answer), name, answer)
+        self.assertIsNone(note.answer_name("None."))
+
+    def test_haiku_shortens_the_rest_with_the_first_message_for_context(self) -> None:
+        for title in ("订单导出 CSV 乱码", "Stripe billing portal, invoices and webhook setup for teams",
+                      "Postgres 16-to-17 upgrade notes", "search artifact a1b2c3d4e5f6g7h8"):
+            self.assertIsNone(note.plain_title(title), title)
+        self.assertEqual(note.title_name("订单导出 CSV 乱码", "导出订单的 CSV 里中文是乱码"), "csv-export-garbled-text")
+        ((system, message),) = self.calls
+        self.assertEqual(system, note.TITLE_ASK)
+        self.assertIn("<title>\n订单导出 CSV 乱码\n</title>", message)
+        self.assertIn("<first-message>\n导出订单的 CSV 里中文是乱码\n</first-message>", message)
+        self.answer = None
+        self.assertIsNone(note.title_name("Raft 共识算法简介"))  # a failed call
+        self.assertIsNone(note.title_name("  "))
+
+
+class ClaudeNameTest(Stubbed):
+    def hook(self, **fields) -> str:
+        event = {"hook_event_name": "UserPromptSubmit", "session_id": self.sid, "transcript_path": self.path,
+                 "prompt": "导出订单的 CSV 里中文是乱码", "source": "user", **fields}
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             note.claude_name(event)
         return out.getvalue()
 
-    def test_an_unnamed_session_gets_its_name_as_the_hooks_session_title(self) -> None:
-        out = self.run_hook()
-        self.assertEqual(json.loads(out), {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": "CSV export"}})
-        self.assertEqual(self.calls, [("把订单导出成 CSV 文件", note.NAME_WAIT)])
-        self.assertEqual(note.given_name("claude", self.sid), "CSV export")
+    def setUp(self) -> None:
+        super().setUp()
+        fd, self.path = tempfile.mkstemp(suffix=".jsonl")
+        os.close(fd)
+
+    def tearDown(self) -> None:
+        os.unlink(self.path)
+
+    def write(self, *lines: str) -> None:
+        with open(self.path, "a") as f:
+            f.writelines(lines)
+
+    def test_claudes_own_title_names_the_session_at_the_next_prompt(self) -> None:
+        self.write(prompt_line("导出订单的 CSV 里中文是乱码"), line({"type": "ai-title", "aiTitle": "订单导出 CSV 乱码"}))
+        self.assertEqual(self.hook(), "")  # the first prompt: nothing to hand over yet
+        self.assertEqual(note.given_name("claude", self.sid), "csv-export-garbled-text")
+        out = self.hook(prompt="还有 Excel 打开的时候")
+        self.assertEqual(json.loads(out), {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": "csv-export-garbled-text"}})
+        self.assertEqual(self.hook(prompt="再看看", session_title="csv-export-garbled-text"), "")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_a_short_english_title_needs_no_call(self) -> None:
+        self.write(line({"type": "ai-title", "aiTitle": "Webhook retry backoff"}))
+        self.hook()
+        self.assertIn("webhook-retry-backoff", self.hook(prompt="next"))
+        self.assertEqual(self.calls, [])
+
+    def test_no_title_from_claude_names_it_from_the_first_message(self) -> None:
+        self.answer = "CSV export encoding"
+        self.hook()
+        ((system, message),) = self.calls
+        self.assertEqual(system, note.NAME_ASK)
+        self.assertIn("导出订单的 CSV 里中文是乱码", message)
+        self.assertIn("csv-export-encoding", self.hook(prompt="next"))
 
     def test_a_named_session_keeps_its_name(self) -> None:
-        self.assertEqual(self.run_hook(session_title="paper"), "")
-        self.assertEqual(self.calls, [])
+        self.write(line({"type": "ai-title", "aiTitle": "Webhook retry backoff"}))
+        self.assertEqual(self.hook(session_title="paper"), "")
+        self.assertIsNone(note.given_name("claude", self.sid))
 
-    def test_only_a_persons_prompts_name(self) -> None:
+    def test_only_a_persons_prompts_count(self) -> None:
+        self.write(line({"type": "ai-title", "aiTitle": "Webhook retry backoff"}))
         for source in ("sdk", "system", "loop_wakeup", "schedule_wakeup", "poll_event"):
-            self.assertEqual(self.run_hook(source=source), "", source)
-        self.assertEqual(self.run_hook(agent_id="a1"), "")
-        self.assertEqual(self.calls, [])
-        self.assertTrue(self.run_hook(source=None))  # a build that doesn't say yet
-
-    def test_a_short_prompt_waits_for_the_next(self) -> None:
-        self.assertEqual(self.run_hook(prompt=" ok "), "")
-        self.assertEqual(self.calls, [])
-        self.assertEqual(note.tries("claude", self.sid), 0)
+            self.hook(source=source)
+        self.hook(agent_id="a1")
+        self.hook(prompt=" ok ")  # no task yet: no namer
+        self.assertIsNone(note.given_name("claude", self.sid))
+        self.hook(source=None)  # a build that doesn't say yet
+        self.assertEqual(note.given_name("claude", self.sid), "webhook-retry-backoff")
 
     def test_no_name_is_tried_again_up_to_name_within(self) -> None:
         self.answer = None
         for _ in range(note.NAME_WITHIN + 2):
-            self.assertEqual(self.run_hook(), "")
+            self.assertEqual(self.hook(), "")
         self.assertEqual(len(self.calls), note.NAME_WITHIN)
 
-    def test_a_session_named_here_is_not_named_twice(self) -> None:
-        self.run_hook()
-        self.assertEqual(self.run_hook(), "")
-        self.assertEqual(len(self.calls), 1)
-
     def test_a_resumed_session_with_a_history_stays_unnamed(self) -> None:
-        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
-            f.write(prompt_line("first task"))
-            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x"}]}}) + "\n")
-            f.write(prompt_line("<command-name>/model</command-name>"))
-            f.write(prompt_line("second task"))
-        self.assertTrue(self.run_hook(transcript_path=f.name))  # two prompts before this one
+        self.write(prompt_line("first task"),
+                   line({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x"}]}}),
+                   prompt_line("<command-name>/model</command-name>"), prompt_line("second task"),
+                   line({"type": "ai-title", "aiTitle": "Webhook retry backoff"}))
+        self.hook()  # two prompts before this one: a namer starts
+        self.assertEqual(note.given_name("claude", self.sid), "webhook-retry-backoff")
         self.sid += "-b"
-        with open(f.name, "a") as g:
-            g.write(prompt_line("third task"))
-        self.assertEqual(self.run_hook(transcript_path=f.name), "")
+        self.write(prompt_line("third task"))
+        self.assertEqual(self.hook(), "")
+        self.assertIsNone(note.given_name("claude", self.sid))
         self.assertEqual(note.tries("claude", self.sid), note.NAME_WITHIN)
-        os.unlink(f.name)
 
     def test_the_command_prints_only_json(self) -> None:
         event = {"hook_event_name": "UserPromptSubmit", "session_id": "x", "prompt": "hi", "session_title": "t"}

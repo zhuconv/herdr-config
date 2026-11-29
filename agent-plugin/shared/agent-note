@@ -68,11 +68,13 @@ agy-title`, its title command (~/.gemini/antigravity-cli/settings.json "title", 
 which names its terminal after the conversation, as Claude names its own after the session.
 
 Session names: Claude, Codex and agy name a new session themselves, in the language of its first
-message ("CRDT 解释", "Raft 共识算法简介"), Codex and agy often at length. Their hooks here give it a
-short English name instead, two to five words, whatever the message's language (see "session
-names" below). Claude's comes from `agent-note claude-name`, a UserPromptSubmit hook that Claude
-waits for and whose JSON answer (hookSpecificOutput.sessionTitle) is the session's name.
-`agent-note name <message>` prints the name a message would get.
+message ("CRDT 解释", "Raft 共识算法简介"), Codex and agy often at length. Their hooks here turn that
+title into a short English name, two to five lowercase words joined by hyphens: the title itself
+when it's English and short, else Haiku's shorter one (see "session names" below). Claude takes
+it from `agent-note claude-name`, a UserPromptSubmit hook that Claude waits for, whose JSON answer
+(hookSpecificOutput.sessionTitle) names the session at the prompt after the title came.
+`agent-note title <title> [first message]` prints the name a title would make; `agent-note name
+<message>` the name a message would get, for an agent that gives no title.
 """
 import base64
 import glob
@@ -93,6 +95,9 @@ def main():
     mode = sys.argv[1:2]
     if mode == ["name"]:
         print(short_name(" ".join(sys.argv[2:])) or "", flush=True)
+        return
+    if mode == ["title"]:
+        print(title_name(sys.argv[2] if len(sys.argv) > 2 else "", " ".join(sys.argv[3:])) or "", flush=True)
         return
     if mode == ["antigravity"]:
         print("{}", flush=True)  # agy reads a JSON object from every hook; this one asks nothing
@@ -488,15 +493,33 @@ def agy_made_title(cid):
 
 
 # ---- session names ------------------------------------------------------------------------------
-# A new Claude, Codex or agy session gets a short English name. Haiku makes it, through the `claude`
-# on the session's machine (none there: the agent's own name stays), from the session's first
-# message, or a later one when that held no task yet. A name a person gave (/rename) stays. Claude
-# takes it as the sessionTitle its UserPromptSubmit hook answers (claude_name); agy shows it in its
-# terminal's title (agy_title); Codex takes it with a /rename typed into its box (codex_rename).
-# What was given is kept in NAMES, by session.
+# A new Claude, Codex or agy session gets a short English name, written as a person writes theirs:
+# two to five lowercase words joined by hyphens (paper-intro-rewrite). It comes from the title the
+# agent gives the session itself, a few seconds in (Claude and Codex: during the first turn; agy:
+# after its first reply): that title as it is when it's English and short enough (plain_title),
+# else shortened, and put in English, by Haiku (TITLE_ASK), with the session's first message for
+# context. An agent that gives no title gets one from the first message (NAME_ASK). Haiku runs
+# through the `claude` on the session's machine; with none there, a title that needs it stays the
+# agent's. A name a person gave (/rename) stays. Claude takes the name as the sessionTitle its
+# UserPromptSubmit hook answers at the next prompt (claude_name); agy shows it in its terminal's
+# title (agy_title); Codex takes it with a /rename typed into its box (codex_rename). What was
+# given is kept in NAMES, by session.
 # Claude's came from the short-names mod (a classic.UserPromptSubmit hook) until 2026-11-29. Claude
 # Code's built-in sec-default mod, seated for Team and Enterprise logins, sends every classic.* event
 # past the mods a person installs, so it never ran there; settings hooks, as this one, still run.
+
+TITLE_ASK = """You name coding-agent sessions so a person can pick one out of a long list. Given the title an agent gave a session (and, for context, the session's first message), answer with a shorter name for the same work: a noun phrase of two to five English words.
+
+- Keep the specific things the title names (projects, tools, products, models, files, functions, services, errors, concepts), in the short form a person would say. When it names several, keep them rather than a word that sums them up: "Redis, Memcached and Valkey latency" is Redis Memcached Valkey latency, not Cache comparison.
+- Leave out verbs (find, fix, compare, draw, research) and nouns that only restate the request (research, analysis, investigation, implementation, explanation, review).
+- A title in another language: translate what it means, not word by word; keep identifiers as written.
+- Leave out IDs, hashes and long numbers.
+
+Answer with the name alone."""
+TITLE_LANGUAGE = "Write the name in English, whatever the language of the title; keep code identifiers as written."
+SMALL_WORDS = {"a", "an", "and", "the", "of", "in", "on", "for", "with", "our"}  # never in a name
+VERBS = {"find", "fix", "check", "add", "investigate", "research", "review", "explain", "compare", "draw", "debug",
+         "analyze", "analyse", "implement", "help"}  # a request's verb, left out at a name's start
 
 NAME_ASK = """You name coding-agent sessions so a person can pick one out of a long list. Given a session's first message, answer with the session's name: what the work is about, as a noun phrase of two to five English words in sentence case (capitalize the first word, plus proper nouns, acronyms and code identifiers as written), like OAuth token retry, CSV export, Paper intro or Trainer GPU OOM.
 
@@ -511,7 +534,11 @@ Answer with the name alone."""
 NAME_LANGUAGE = "Write the name in English, whatever the language of the message; keep code identifiers as written."
 NAME_WITHIN = 3  # prompts that may name a session; one still unnamed after them keeps its agent's name
 NAME_WORDS, NAME_MAX = 5, 48  # the longest name, in words and in characters
-NAME_WAIT = 8  # seconds a Claude prompt may wait for its session's name (about two, as a rule)
+TITLE_WAIT = {"claude": 120, "codex": 60, "agy": 600}  # seconds a namer waits for the agent's own title (Claude took 9-33 s)
+try:
+    TITLE_WAIT = dict.fromkeys(TITLE_WAIT, float(os.environ["AGENT_NOTE_TITLE_WAIT"]))  # tests
+except (KeyError, ValueError):
+    pass
 NAMES = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "agent-note", "names")
 CODEX_HINTS = ("Ask Codex to do anything", "Ask a follow-up question")  # an empty box shows one
 
@@ -523,22 +550,33 @@ def name_gist(prompt):
     return re.sub(r"</?hc\b[^>]*>", " ", text).strip()[:3000]
 
 
-def as_name(reply):
-    """The model's answer as a name: its first line without quotes, marks or a stop at the end, at
-    most NAME_WORDS words and NAME_MAX characters, a capital first when it came all lowercase.
-    None for none."""
+def name_words(text):
+    """The words of a name, as a person writes theirs (slug): lowercase, small words left out, and a
+    request's verb at the start when two words or more stay."""
+    words = slug(" ".join(w for w in (text or "").split() if w.lower().strip(",.;:!?") not in SMALL_WORDS)).split("-")
+    words = [w for w in words if w]
+    return words[1:] if len(words) > 2 and words[0] in VERBS else words
+
+
+def answer_name(reply):
+    """The model's answer as a name: its first line, without quotes, marks or a stop at the end, in
+    name_words. More than NAME_WORDS words: numbers go first (versions), then the last words; at most
+    NAME_MAX characters. None for none."""
     quotes = "\"'`*_“”‘’「」 "
     line = next((l for l in (reply or "").splitlines() if l.strip()), "")
-    line = re.sub(r"^\s*(?:session\s+)?name\s*:\s*", "", line, flags=re.I)
+    line = re.sub(r"^\s*(?:session\s+|shorter\s+)?name\s*:\s*", "", line, flags=re.I)
     line = "".join(c if c.isprintable() else " " for c in line)
     line = line.strip().strip(quotes).rstrip(".。!！?？,，;；:").strip(quotes)
-    words = line.split()[:NAME_WORDS]
-    while len(words) > 1 and len(" ".join(words)) > NAME_MAX:
-        words.pop()
-    name = " ".join(words)[:NAME_MAX].strip()
-    if len(name) < 2 or name.lower() == "none":
+    if line.lower() == "none":
         return None
-    return name[0].upper() + name[1:] if name == name.lower() else name
+    words = name_words(line)
+    if len(words) > NAME_WORDS:
+        words = [w for w in words if not re.fullmatch(r"[0-9.]+", w)] or words
+    words = words[:NAME_WORDS]
+    while len(words) > 1 and len("-".join(words)) > NAME_MAX:
+        words.pop()
+    name = "-".join(words)[:NAME_MAX].strip("-")
+    return name if len(name) >= 2 else None
 
 
 def claude_env():
@@ -553,26 +591,80 @@ def claude_env():
     return env
 
 
-def short_name(prompt, wait=60):
-    """A session's short English name (NAME_ASK) from a message: one Haiku call through this
-    machine's `claude`, with no settings, tools or MCP servers loaded and nothing saved (a couple
-    of seconds, at most wait). None when there's no claude, the call fails, or the message holds no
-    task yet."""
-    text = name_gist(prompt)
-    if len(re.sub(r"\s", "", text)) < 4:
-        return None
+def haiku(system, message, wait=60):
+    """Haiku's answer to a message, through this machine's `claude`, with no settings, tools or MCP
+    servers loaded and nothing saved: about a second and a half, at most wait. None when there's no
+    claude or the call fails."""
     claude = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
     if not os.access(claude, os.X_OK):
         return None
     cmd = [claude, "-p", "--model", "haiku", "--effort", "low", "--no-session-persistence",
            "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands",
-           "--system-prompt", NAME_ASK]
+           "--system-prompt", system]
     try:
-        out = subprocess.run(cmd, input=f"<message>\n{text}\n</message>\n\n{NAME_LANGUAGE}\n\nThe session's name:", capture_output=True,
-                             text=True, timeout=wait, env=claude_env(), cwd=os.path.expanduser("~"))
+        out = subprocess.run(cmd, input=message, capture_output=True, text=True, timeout=wait, env=claude_env(),
+                             cwd=os.path.expanduser("~"))
     except (OSError, subprocess.SubprocessError):
         return None
-    return as_name(out.stdout) if out.returncode == 0 else None
+    return out.stdout if out.returncode == 0 else None
+
+
+def slug(name):
+    """A name as a person writes theirs: lowercase words joined by hyphens; a dot stays only inside
+    a number (1.24)."""
+    s = re.sub(r"[^a-z0-9.]+", "-", (name or "").lower())
+    s = re.sub(r"(?<![0-9])\.|\.(?![0-9])", "-", s)
+    return re.sub(r"-{2,}", "-", s).strip("-")
+
+
+def short_name(prompt, wait=60):
+    """A session's name from a message (NAME_ASK), for an agent that gave it no title. None when the
+    call fails, or the message holds no task yet."""
+    text = name_gist(prompt)
+    if len(re.sub(r"\s", "", text)) < 4:
+        return None
+    return answer_name(haiku(NAME_ASK, f"<message>\n{text}\n</message>\n\n{NAME_LANGUAGE}\n\nThe session's name:", wait))
+
+
+def plain_title(title):
+    """The name an agent's own title makes as it is (name_words): English, at most NAME_WORDS words
+    (a hyphen or a stop between letters counts as a break) and NAME_MAX characters, with no ID or
+    hash among them. None for one that Haiku has to shorten."""
+    if not title or CJK.search(title):
+        return None
+    words = name_words(title)
+    name = "-".join(words)
+    if not words or len(words) > NAME_WORDS or len(name) > NAME_MAX:
+        return None
+    if any(len(w) >= 12 and re.search(r"\d", w) and re.search(r"[a-z]", w) for w in words):
+        return None  # an ID or a hash
+    return name
+
+
+def title_name(title, first="", wait=60):
+    """A session's name from the title its agent gave it: that title, when it can stand as it is
+    (plain_title), else Haiku's shorter English one (TITLE_ASK), with the session's first message
+    for context. None for no title, or a failed call."""
+    title = " ".join((title or "").split())
+    if not title:
+        return None
+    plain = plain_title(title)
+    if plain:
+        return plain
+    first = name_gist(first)
+    context = f"<first-message>\n{first}\n</first-message>\n\n" if first else ""
+    return answer_name(haiku(TITLE_ASK, f"<title>\n{title}\n</title>\n\n{context}{TITLE_LANGUAGE}\n\nThe shorter name:", wait))
+
+
+def made_name(agent, own_title, first):
+    """What a namer makes: the name from the agent's own title (own_title() asks for it, every
+    second or two, for up to TITLE_WAIT[agent]), else, when none comes, from the first message."""
+    end, poll = time.time() + TITLE_WAIT[agent], 2.0 if agent == "agy" else 1.0
+    title = own_title()
+    while not title and time.time() < end:
+        time.sleep(poll)
+        title = own_title()
+    return title_name(title, first) if title else short_name(first)
 
 
 def name_file(agent, sid, kind=""):
@@ -607,14 +699,15 @@ def put(path, text):
     os.replace(path + ".tmp", path)
 
 
-def name_session(agent, sid, message, take=None):
-    """Names a session from a message, once: not while another namer is at work for it, nor once it
-    has a name from here or NAME_WITHIN calls found none. The name is kept (agy's title command reads
-    it); take(name), when given, hands it to the agent."""
+def name_session(agent, sid, make, take=None):
+    """Names a session once, with the name make() returns (None: no name, this time): not while
+    another namer is at work for it, nor once it has a name from here or NAME_WITHIN calls found
+    none. The name is kept (agy's title command reads it); take(name), when given, hands it to the
+    agent."""
     lock = name_file(agent, sid, ".lock")
     os.makedirs(NAMES, exist_ok=True)
     try:
-        if time.time() - os.path.getmtime(lock) < 600:
+        if time.time() - os.path.getmtime(lock) < TITLE_WAIT[agent] + 720:  # the wait, a slow call, a draft in Codex's box
             return
         os.remove(lock)  # left by a namer that died
     except OSError:
@@ -626,7 +719,7 @@ def name_session(agent, sid, message, take=None):
     try:
         if given_name(agent, sid) or tries(agent, sid) >= NAME_WITHIN:
             return
-        name = short_name(message)
+        name = make()
         if not name:
             put(name_file(agent, sid, ".tries"), str(tries(agent, sid) + 1))
             return
@@ -642,43 +735,61 @@ def name_session(agent, sid, message, take=None):
 
 def claude_name(event):
     """A prompt in a Claude session, as `agent-note claude-name`: the UserPromptSubmit hook that
-    Claude waits for (add-agent-note.py). A session with no name gets one, printed as the hook's
-    sessionTitle, which Claude takes as /rename gives a name (the box's frame, the terminal's
-    title, /resume) and then makes no title of its own. Only a person's prompts name it (source
-    "user", or none from a build that doesn't say yet; not -p runs, peers' messages or wakeups),
-    and only its first NAME_WITHIN: a resumed session with a history keeps going unnamed. The
-    prompt waits for the name, two seconds or so, at most NAME_WAIT; when the call fails, or the
-    message holds no task yet, the next prompt tries again. Any other prompt is through in a few
+    Claude waits for (add-agent-note.py), whose sessionTitle Claude takes as /rename gives a name
+    (the box's frame, the terminal's title, /resume). A session with no name gets one from the title
+    Claude makes for it itself during its first turn (made_name, in a child nothing waits for), and
+    takes it at the next prompt: hooks can name a session only at a prompt (or at its start). Only a
+    person's prompts count (source "user", or none from a build that doesn't say yet; not -p runs,
+    peers' messages or wakeups), and a namer starts only within a session's first NAME_WITHIN, so a
+    resumed session with a history keeps going unnamed. Every prompt is through in a few
     milliseconds."""
     sid, prompt = event.get("session_id"), event.get("prompt") or ""
     if not sid or (event.get("session_title") or "").strip() or (event.get("source") or "user") != "user" or event.get("agent_id"):
         return
+    ready = name_file("claude", sid, ".ready")
+    try:
+        with open(ready) as f:
+            name = f.read().strip()
+        os.remove(ready)
+    except OSError:
+        name = ""
+    if name:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": name}}), flush=True)
+        return
     if len(re.sub(r"\s", "", name_gist(prompt))) < 4 or given_name("claude", sid) or tries("claude", sid) >= NAME_WITHIN:
         return
-    if prompts_before(event.get("transcript_path")) >= NAME_WITHIN:
+    path = event.get("transcript_path")
+    if prompts_before(path) >= NAME_WITHIN:
         put(name_file("claude", sid, ".tries"), str(NAME_WITHIN))  # so the next prompts don't count again
         return
-    name = short_name(prompt, wait=NAME_WAIT)
-    if not name:
-        put(name_file("claude", sid, ".tries"), str(tries("claude", sid) + 1))
-        return
-    put(name_file("claude", sid), name)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": name}}), flush=True)
+    first = first_prompt(path) or prompt
+    background(lambda: name_session("claude", sid, lambda: made_name("claude", lambda: claude_title(path), first),
+                                    take=lambda name: put(ready, name)))
+
+
+def claude_title(path):
+    """The title Claude made for a session itself, its transcript's newest ai-title, or ""."""
+    for entry in tail_entries(path):
+        if entry.get("type") == "ai-title" and str(entry.get("aiTitle") or "").strip():
+            return str(entry["aiTitle"]).strip()
+    return ""
 
 
 def agy_name(cid, prompt, path=None, own=None):
     """A turn starts in an agy conversation: one without a name from here gets one, in the
-    background, from its first prompt (a conversation from before reads it from its transcript),
-    or this one's when the earlier ones held no task. agy runs its title command only when its
-    state changes, so a name that comes after the turn's last change would wait for the next
-    prompt: the namer puts it in the terminal's title itself (agy_show)."""
+    background (made_name): from the title agy gives it itself, a few seconds after its first reply,
+    else from its first prompt (a conversation from before reads it from its transcript), or this
+    one's when the earlier ones held no task. agy runs its title command only when its state
+    changes, so a name that comes after the turn's last change would wait for the next prompt: the
+    namer puts it in the terminal's title itself (agy_show)."""
     if given_name("agy", cid) or tries("agy", cid) >= NAME_WITHIN:
         return
     tty = claude_tty()  # agy's terminal, opened here: the background child has none of its own
 
     def work():
-        first = agy_first(agy_transcript(cid, path)) if tries("agy", cid) == 0 else None
-        name_session("agy", cid, first or prompt, take=lambda name: agy_show(tty, cid, name, own))
+        first = (agy_first(agy_transcript(cid, path)) if tries("agy", cid) == 0 else None) or prompt
+        name_session("agy", cid, lambda: made_name("agy", lambda: agy_made_title(cid), first),
+                     take=lambda name: agy_show(tty, cid, name, own))
 
     background(work)
     if tty is not None:
@@ -740,7 +851,8 @@ def codex_name(own, sid, prompt, path):
 
 def codex_namer(own, sid, prompt, path):
     """codex_name's work, in the background: only for an interactive Codex that takes `/rename
-    <name>` (0.172 does: checked; `codex exec` has no box), from the thread's first message, or
+    <name>` (0.172 does: checked; `codex exec` has no box). The name comes from the one Codex gives
+    the thread itself, about four seconds in (made_name), else from the thread's first message, or
     this prompt when the earlier ones held no task."""
     meta = {}
     for _ in range(20):  # the thread's file starts with its session_meta, written as it starts
@@ -756,8 +868,9 @@ def codex_namer(own, sid, prompt, path):
         version = ()
     if version < (0, 172):
         return
-    first = codex_thread(sid).get("first_user_message") if tries("codex", sid) == 0 else None
-    name_session("codex", sid, first or prompt, take=lambda name: codex_rename(own, sid, name))
+    first = (codex_thread(sid).get("first_user_message") if tries("codex", sid) == 0 else None) or prompt
+    name_session("codex", sid, lambda: made_name("codex", lambda: codex_thread(sid).get("name"), first),
+                 take=lambda name: codex_rename(own, sid, name))
 
 
 def codex_meta(path):
@@ -1184,6 +1297,26 @@ def last_prompt(path):
         text = typed(entry)
         if text:
             return text[:160]
+    return None
+
+
+def first_prompt(path):
+    """The first typed user message in a Claude transcript, or None (a new session's has none yet:
+    Claude writes the file with its first message)."""
+    try:
+        with open(path or "", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"user"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                text = typed(entry) if isinstance(entry, dict) else None
+                if text:
+                    return text
+    except OSError:
+        pass
     return None
 
 
