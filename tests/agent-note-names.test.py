@@ -89,7 +89,7 @@ class TitleNameTest(Stubbed):
         self.assertEqual(system, note.TITLE_ASK)
         self.assertIn("<title>\n订单导出 CSV 乱码\n</title>", message)
         self.assertIn("<first-message>\n导出订单的 CSV 里中文是乱码\n</first-message>", message)
-        self.assertTrue(message.endswith("Name (at most five words):"), message)  # the limit, last thing Haiku reads
+        self.assertTrue(message.endswith(note.NAME_CUE), message)  # the length, last thing Haiku reads
         self.answer = None
         self.assertIsNone(note.title_name("Raft 共识算法简介"))  # a failed call
         self.assertIsNone(note.title_name("  "))

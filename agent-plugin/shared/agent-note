@@ -70,9 +70,10 @@ which names its terminal after the conversation, as Claude names its own after t
 Session names: Claude, Codex and agy name a new session themselves, in the language of its first
 message ("CRDT 解释", "Raft 共识算法简介"), Codex and agy often at length. Their hooks here turn that
 title into a short English name, two to five lowercase words joined by hyphens: the title itself
-when it's English and short, else Haiku's shorter one (see "session names" below). Claude takes
-it from `agent-note claude-name`, a UserPromptSubmit hook that Claude waits for, whose JSON answer
-(hookSpecificOutput.sessionTitle) names the session at the prompt after the title came.
+when it's English and short, else Haiku's shorter one, mostly two or three words (see "session
+names" below). Claude takes it from `agent-note claude-name`, a UserPromptSubmit hook that Claude
+waits for, whose JSON answer (hookSpecificOutput.sessionTitle) names the session at the prompt
+after the title came.
 `agent-note title <title> [first message]` prints the name a title would make; `agent-note name
 <message>` the name a message would get, for an agent that gives no title.
 """
@@ -508,18 +509,32 @@ def agy_made_title(cid):
 # Code's built-in sec-default mod, seated for Team and Enterprise logins, sends every classic.* event
 # past the mods a person installs, so it never ran there; settings hooks, as this one, still run.
 
-# Examples, and how words are counted, are what keep Haiku within five: told "two to five words", it shortened
-# the title in place and counted GitHub Actions or re-run as one word (7 of 24 long titles fit; 22 of 24 with these).
-TITLE_ASK = """Name a coding session in at most five words, for picking it out of a list, from the title its agent gave it. Every word counts, the words of a name too: GitHub Actions is two words, and so is re-run. Name the one thing the session is about, with its most specific name, and leave out the rest of the title: request verbs, reasons, where and when. Translate other languages by meaning, using the first message for context. No IDs. Answer with the name only.
+# How long a name is, told Haiku in both prompts. Told "two to five words", it took five as the aim and counted
+# GitHub Actions or re-run as one word: 7 of 24 long titles fit in five, one took twelve. With this, and example
+# names mostly of two words, 34 of 48 came back in two or three words, and none past five (2026-11-29).
+NAME_LENGTH = ("Name it in two words when you can, never one: the most specific thing it is about, and what about it. "
+               "Use three only when two would be unclear, and four or five only for a session about several named things, "
+               "such as a comparison. Every word counts, the words of a name too: GitHub Actions is two words, and so is re-run.")
+NAME_CUE = "Name (two words, or three if needed):"  # the last line Haiku reads
+TITLE_ASK = f"""Name a coding session for picking it out of a list, from the title its agent gave it. {NAME_LENGTH} Leave out request verbs, reasons, where and when. Translate other languages by meaning, using the first message for context. No IDs. Answer with the name only.
 
 Title: Investigate why the nightly export job times out for tenants with large invoices
-Name: Export job timeout
+Name: Export timeout
 
 Title: Add OAuth login with Google and GitHub to the admin dashboard and the mobile app
-Name: Admin OAuth login
+Name: OAuth login
 
 Title: 给论文的实验部分补充消融实验并重画所有图表
-Name: Paper ablation figures"""  # name_words drops what else a name shouldn't hold
+Name: Ablation figures
+
+Title: Refactor the payment webhook handler to verify Stripe signatures and retry failed events
+Name: Stripe webhooks
+
+Title: Fix the session token refresh race when two browser tabs are open
+Name: Token refresh race
+
+Title: Benchmark gRPC against REST and GraphQL latency for the mobile API
+Name: gRPC REST GraphQL latency"""  # name_words drops what else a name shouldn't hold
 TITLE_LANGUAGE = "Write the name in English, whatever the language of the title; keep code identifiers as written."
 SMALL_WORDS = {"a", "an", "and", "the", "of", "in", "on", "for", "with", "our"}  # never in a name
 LINK_WORDS = SMALL_WORDS | {"after", "before", "to", "from", "by", "via", "at", "into", "onto", "over", "under", "without",
@@ -528,15 +543,22 @@ LINK_WORDS = SMALL_WORDS | {"after", "before", "to", "from", "by", "via", "at", 
 VERBS = {"find", "fix", "check", "add", "investigate", "research", "review", "explain", "compare", "draw", "debug",
          "analyze", "analyse", "implement", "help"}  # a request's verb, left out at a name's start (not its -ing form: drawing skills)
 
-NAME_ASK = """You name coding-agent sessions so a person can pick one out of a long list. Given a session's first message, answer with the session's name: what the work is about, as a noun phrase of two to five English words in sentence case (capitalize the first word, plus proper nouns, acronyms and code identifiers as written), like OAuth token retry, CSV export, Paper intro or Trainer GPU OOM.
+NAME_ASK = f"""Name a coding session for picking it out of a list, from the first message a person sent it. {NAME_LENGTH} Name the thing itself: leave out request verbs (fix, add, check, investigate, help with) and words that only restate the request (analysis, debugging, investigation, review), and say a thing as a person would: a file's name rather than its path, an issue number rather than its URL. Skip boilerplate, such as a role line ("You are a worker...") or a pasted log, and name the task inside; a question gets the topic it asks about. Write English whatever the language of the message, keeping identifiers as written. No IDs. When the message holds no task yet (a greeting, "continue", a bare question mark), answer none. Answer with the name only.
 
-- Lead with the most specific thing the message names (a project, tool, file, function, service, error or concept), in the short form a person would say: a file's name rather than its path, an issue number rather than its URL.
-- Leave out request verbs (fix, add, check, research, investigate, implement, help with, and the like) and nouns that only restate the request (analysis, research, investigation, implementation, review): name the thing itself.
-- Write English even when the message is in another language; keep identifiers as written.
-- A question gets the topic it asks about. Skip boilerplate, such as a role line ("You are a worker...") or a pasted log, and name the task inside.
-- When the message holds no task yet (a greeting, "continue", a bare question mark), answer none.
+Message: the nightly export job keeps timing out for tenants with big invoices, can you look into it
+Name: Export timeout
 
-Answer with the name alone."""
+Message: 给 admin 后台和手机 app 加上 Google 和 GitHub 登录
+Name: OAuth login
+
+Message: hey
+Name: none
+
+Message: the token refresh races when two tabs are open, fix it
+Name: Token refresh race
+
+Message: compare grpc vs rest vs graphql latency for the mobile api
+Name: gRPC REST GraphQL latency"""
 # Said after the message too: Haiku names a Chinese message in Chinese when only the system prompt asks for English.
 NAME_LANGUAGE = "Write the name in English, whatever the language of the message; keep code identifiers as written."
 NAME_WITHIN = 3  # prompts that may name a session; one still unnamed after them keeps its agent's name
@@ -669,7 +691,7 @@ def short_name(prompt, wait=60):
     text = name_gist(prompt)
     if len(re.sub(r"\s", "", text)) < 4:
         return None
-    return answer_name(haiku(NAME_ASK, f"<message>\n{text}\n</message>\n\n{NAME_LANGUAGE}\n\nThe session's name:", wait))
+    return answer_name(haiku(NAME_ASK, f"<message>\n{text}\n</message>\n\n{NAME_LANGUAGE}\n\n{NAME_CUE}", wait))
 
 
 def plain_title(title):
@@ -700,7 +722,7 @@ def title_name(title, first="", wait=60):
         return plain
     first = name_gist(first)
     context = f"<first-message>\n{first}\n</first-message>\n\n" if first else ""
-    return answer_name(haiku(TITLE_ASK, f"<title>\n{title}\n</title>\n\n{context}{TITLE_LANGUAGE}\n\nName (at most five words):", wait))
+    return answer_name(haiku(TITLE_ASK, f"<title>\n{title}\n</title>\n\n{context}{TITLE_LANGUAGE}\n\n{NAME_CUE}", wait))
 
 
 def made_name(agent, own_title, first):
