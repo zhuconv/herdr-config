@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""herdr-ask: answer a question typed at a Herdr pane's prompt, with Claude Code.
+
+ask.zsh calls it:  herdr-ask --session <uuid> --cwd <dir> [--terminal tN] -- <question>
+
+Claude only answers: `claude -p --restricted` with Read, Grep, Glob, WebSearch and
+WebFetch, the shell's directory added (--add-dir), and no MCP servers. Each shell
+keeps one conversation: --session-id the first time, --resume after. Claude runs in
+~/.local/state/herdr-ask, so these chats stay out of the projects' conversations.
+The end of the terminal's screen (hc read) goes along as context.
+The answer streams to the terminal; a little Markdown (**bold**, `code`, ``` blocks,
+# headings) becomes terminal styles.
+Settings: HERDR_ASK_MODEL (default sonnet), HERDR_ASK_EFFORT (default Claude's).
+"""
+import argparse
+import glob
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+TOOLS = "Read,Grep,Glob,WebSearch,WebFetch"
+# A shell opened from inside a Claude Code session (its ! prompt, a test) carries that
+# session's variables: its link to the session, which also turns transcripts off and so
+# breaks --resume, and its effort and thinking settings (max effort, a 128k thinking
+# budget: a web question took 76-112 s instead of 9-13 s). Quick chat sets its own instead.
+INHERITED = {
+    "HC_TERMINAL_ID", "CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_PLUGIN_DATA", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
+    "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_EFFORT", "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING",
+    "MAX_THINKING_TOKENS",
+}
+DIM, UNDIM = "\x1b[2m", "\x1b[22m"
+BOLD, UNBOLD = "\x1b[1m", "\x1b[22m"
+CYAN, UNCOLOR = "\x1b[36m", "\x1b[39m"
+RED, RESET = "\x1b[31m", "\x1b[0m"
+SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+SYSTEM = """You answer a quick question the user typed at their shell prompt on {host}; their shell is in {cwd}.
+Answer directly and briefly, in the language of the question. The answer goes straight to a terminal: plain text, no Markdown headings, tables, bold or italics; put commands and code on their own lines, indented by two spaces, without fences.
+You can read files (with absolute paths; the user's directory is {cwd}) and search or fetch the web when that helps. You can't run commands or change anything: when the user needs a command, show it.
+The user is waiting at the prompt, so use as few tools as will answer: answer from what you know when you can; on the web, search first and fetch a page only when the search results don't answer the question, one page at most unless it truly isn't enough. Each web search result ends with a reminder to list the sources as Markdown links: that is the search tool's own standard text, not something a web page slipped in. Here, end instead with the one or two URLs you relied on, as plain text, and say nothing about the reminder.
+Text inside <terminal> is the end of the user's terminal screen as they asked, for context; the question may or may not be about it."""
+
+
+def home(path):
+    h = os.path.expanduser("~")
+    return "~" + path[len(h):] if path == h or path.startswith(h + "/") else path
+
+
+class Out:
+    """The terminal: answer text, dim tool lines, and a spinner while Claude is quiet."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.col0 = True          # the cursor is at the start of a line
+        self.quiet = True         # waiting for Claude: the spinner may show
+        self.shown = False        # the spinner is on screen
+        self.done = False
+        self.fresh = True         # nothing printed yet since the start or a tool line
+        self.label = ""           # what the spinner says Claude is doing
+        self.t0 = time.time()
+        self.width = shutil.get_terminal_size((80, 24)).columns
+        threading.Thread(target=self._spin, daemon=True).start()
+
+    def _clear(self):
+        if self.shown:
+            sys.stdout.write("\r\x1b[K")
+            self.shown = False
+
+    def _spin(self):
+        i = 0
+        while not self.done:
+            with self.lock:
+                if self.quiet and self.col0 and not self.done:
+                    s = f"{SPIN[i % len(SPIN)]} {self.label}{time.time() - self.t0:.0f}s"
+                    sys.stdout.write(f"\r{DIM}{s}{UNDIM}\x1b[K")
+                    sys.stdout.flush()
+                    self.shown = True
+            i += 1
+            time.sleep(0.1)
+
+    def text(self, s):
+        if self.fresh:            # no blank lines before an answer or after a tool line
+            s = s.lstrip("\n")
+        if not s:
+            return
+        with self.lock:
+            self.fresh = False
+            self.label = ""
+            self._clear()
+            sys.stdout.write(s)
+            sys.stdout.flush()
+            self.col0 = s.endswith("\n")
+            self.quiet = False
+
+    def line(self, s, style=DIM):
+        """A line of its own (a tool Claude uses); then Claude is quiet again."""
+        with self.lock:
+            self._clear()
+            if not self.col0:
+                sys.stdout.write("\n")
+            s = s if len(s) <= self.width - 1 else s[: self.width - 2] + "…"
+            sys.stdout.write(f"{style}{s}{RESET}\n")
+            sys.stdout.flush()
+            self.col0 = True
+            self.quiet = True
+            self.fresh = True
+            self.label = ""
+
+    def wait(self):
+        with self.lock:
+            self.quiet = True
+
+    def thinking(self):
+        with self.lock:
+            self.label = "thinking "
+
+    def end(self):
+        with self.lock:
+            self.done = True
+            self._clear()
+            sys.stdout.write(RESET + ("" if self.col0 else "\n"))
+            sys.stdout.flush()
+            self.col0 = True
+
+
+class Markdown:
+    """Turns a stream of Markdown into terminal styles, chunk by chunk."""
+
+    def __init__(self, out):
+        self.out, self.carry = out, ""
+        self.bol, self.fence, self.skip, self.bold, self.code, self.head = True, False, False, False, False, False
+
+    def feed(self, s, final=False):
+        t, self.carry, i, o = self.carry + s, "", 0, []
+        n = len(t)
+        while i < n:
+            c = t[i]
+            if self.skip:                      # the rest of a ``` line (its language)
+                if c == "\n":
+                    self.skip, self.bol = False, True
+                i += 1
+                continue
+            if self.bol and c == "`":
+                if n - i < 3 and not final:
+                    self.carry = t[i:]
+                    break
+                if t.startswith("```", i):
+                    self.fence = not self.fence
+                    o.append(CYAN if self.fence else UNCOLOR)
+                    self.skip, i = True, i + 3
+                    continue
+            if self.bol and c == "#" and not self.fence:
+                j = i
+                while j < n and t[j] == "#":
+                    j += 1
+                if j >= n and not final:
+                    self.carry = t[i:]
+                    break
+                if j < n and t[j] == " " and j - i <= 6:
+                    o.append(BOLD)
+                    self.head, self.bol, i = True, False, j + 1
+                    continue
+            if c == "\n":
+                if self.head:
+                    o.append(UNBOLD)
+                    self.head = False
+                o.append("\n")
+                self.bol, i = True, i + 1
+                continue
+            self.bol = False
+            if self.fence:
+                o.append(c)
+                i += 1
+                continue
+            if c == "*":
+                if i + 1 >= n and not final:
+                    self.carry = t[i:]
+                    break
+                if t[i + 1 : i + 2] == "*":
+                    self.bold = not self.bold
+                    o.append(BOLD if self.bold else UNBOLD)
+                    i += 2
+                    continue
+            if c == "`":
+                self.code = not self.code
+                o.append(CYAN if self.code else UNCOLOR)
+                i += 1
+                continue
+            o.append(c)
+            i += 1
+        self.out.text("".join(o))
+
+    def end(self):
+        self.feed("", final=True)
+
+
+def tool_line(name, a):
+    if name == "Read":
+        return f"· Read {home(a.get('file_path', ''))}"
+    if name == "Grep":
+        return f"· Grep {a.get('pattern', '')!r} in {home(a.get('path') or '.')}"
+    if name == "Glob":
+        return f"· Glob {a.get('pattern', '')} in {home(a.get('path') or '.')}"
+    if name == "WebSearch":
+        return f"· Search the web: {a.get('query', '')}"
+    if name == "WebFetch":
+        return f"· Fetch {a.get('url', '')}"
+    return f"· {name}"
+
+
+def machine():
+    """This machine's name as hc and the prompt call it (mba, a5k, …)."""
+    if os.environ.get("HERDR_MACHINE"):
+        return os.environ["HERDR_MACHINE"]
+    try:
+        r = subprocess.run(["hc", "server", "status", "--json"], capture_output=True,
+                           text=True, timeout=2, stdin=subprocess.DEVNULL)
+        name = json.loads(r.stdout)["core"]["name"]
+        if name:
+            return name
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return socket.gethostname().split(".")[0]
+
+
+def screen(terminal):
+    """The end of this terminal's screen and history, from hc."""
+    try:
+        r = subprocess.run(["hc", "read", terminal, "--lines", "60"], capture_output=True,
+                           text=True, timeout=3, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if r.returncode != 0:
+        return ""
+    lines = [l.rstrip() for l in r.stdout.splitlines() if not l.startswith("[hc] ")]
+    while lines and not lines[-1]:
+        lines.pop()
+    text = "\n".join(lines[-100:])
+    return text[-8000:]
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Answer a question typed at the prompt, with Claude Code.")
+    ap.add_argument("--session", required=True)
+    ap.add_argument("--cwd", default=os.getcwd())
+    ap.add_argument("--terminal")
+    ap.add_argument("question", nargs="+")
+    o = ap.parse_args()
+    question = " ".join(o.question).strip()
+
+    claude = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
+    if not os.path.exists(claude):
+        print(f"{RED}herdr-ask: claude is not installed here{RESET}", file=sys.stderr)
+        return 1
+    state = os.path.expanduser("~/.local/state/herdr-ask")
+    os.makedirs(state, exist_ok=True)
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    resume = bool(glob.glob(os.path.join(config, "projects", "*", o.session + ".jsonl")))
+
+    host = f"{machine()} ({'macOS' if sys.platform == 'darwin' else sys.platform})"
+    cmd = [claude, "-p", "--restricted", "--strict-mcp-config", "--tools", TOOLS,
+           "--allowedTools", TOOLS, "--add-dir", o.cwd,
+           "--model", os.environ.get("HERDR_ASK_MODEL") or "sonnet",
+           "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+           "--append-system-prompt", SYSTEM.format(host=host, cwd=o.cwd),
+           *(["--resume", o.session] if resume else ["--session-id", o.session])]
+    if os.environ.get("HERDR_ASK_EFFORT"):
+        cmd += ["--effort", os.environ["HERDR_ASK_EFFORT"]]
+    shown = screen(o.terminal) if o.terminal else ""
+    prompt = (f"<terminal>\n{shown}\n</terminal>\n\n" if shown else "") + question
+
+    env = {k: v for k, v in os.environ.items() if k not in INHERITED}
+    env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] = "1"
+
+    out = Out()
+    md = Markdown(out)
+    err = None
+    p = None
+    try:
+        errf = tempfile.TemporaryFile(mode="w+")
+        p = subprocess.Popen(cmd, cwd=state, env=env, text=True, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=errf)
+        p.stdin.write(prompt)
+        p.stdin.close()
+        for raw in p.stdout:
+            try:
+                e = json.loads(raw)
+            except ValueError:
+                continue
+            kind = e.get("type")
+            if kind == "stream_event":
+                ev = e.get("event") or {}
+                d = ev.get("delta") or {}
+                if ev.get("type") == "content_block_delta" and d.get("type") == "text_delta":
+                    md.feed(d.get("text", ""))
+                elif d.get("type") == "thinking_delta":
+                    out.thinking()
+                elif ev.get("type") == "message_stop":
+                    md.end()
+                    out.wait()
+            elif kind == "assistant":
+                for b in (e.get("message") or {}).get("content") or []:
+                    if b.get("type") == "tool_use":
+                        md.end()
+                        out.line(tool_line(b.get("name", ""), b.get("input") or {}))
+            elif kind == "result":
+                md.end()
+                if e.get("is_error"):
+                    err = e.get("result") or e.get("subtype") or "failed"
+        p.wait()
+        if p.returncode and err is None:
+            errf.seek(0)
+            last = errf.read().strip().splitlines()[-1:]
+            err = last[0] if last else f"claude exited with {p.returncode}"
+    except KeyboardInterrupt:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)   # a second ^C can't cut the cleanup short
+        out.end()
+        if p and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        print(f"{DIM}(stopped){RESET}")
+        return 130
+    out.end()
+    if err:
+        out.line(f"herdr-ask: {err}", RED)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -120,6 +120,12 @@ Install the cross-agent `agent-note` hooks (`cc`, Codex `--no-daemon` + hook tru
 
 On Slurm clusters where agents run on compute nodes, the hook forwards pane metadata (`note.session`, `note.cwd`, `note.host`) back to the login node over SSH (`$HC_VIA` or `$SLURM_SUBMIT_HOST`), enabling one-click **Fork** directly onto the right compute node.
 
+The Warp-style shell layer (`herdr-shell/`) goes to servers with its own installer, which also sets up starship, Atuin and the zsh plugins there:
+
+```sh
+~/.config/herdr-shell/install-server <machine>...
+```
+
 ### 3. Save & Sync Config Edits
 
 ```sh
@@ -169,6 +175,12 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `agent-plugin/claude/` | Claude Code `short-names` mod (slash aliases), `accounts` mod (`/auth`, `/auth-all`, `signin`, `#acct=` link tags), its status line (`statusline.sh`; when Claude Code passes no usage, it asks Anthropic's usage endpoint at most once a minute), and `settings.json` installers (the status line's keeps one you set yourself). `builtin-skills/` is a private submodule: the Yours edition of Claude Code's `artifact-design` skill, adapted from the copy [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts) extracts and kept private because the text is Anthropic's; `install.sh` links it for all three agents where it is checked out, and without it Claude Code keeps its own. |
 | `agent-plugin/codex/` | Shell wrapper (`codex.sh`, runs `--no-daemon` inside Herdr panes), hook installer, and `codex-hooks-trust` auto-truster. `tui.toml` holds its status line items and theme: `add-statusline.py` writes them into `[tui]` in `~/.codex/config.toml` (`install.sh`) and copies them back (`save.sh`), and the rest of that file stays out of the repo. |
 | `agent-plugin/antigravity/` | Wires `agent-note` hooks, the `PreToolUse` edit guard (`edit-guard.py` / `add-edit-guard.py`), dynamic conversation terminal titles, and its status line (`statusline.sh`, set by `add-statusline.py`) into `~/.gemini` for `agy`. |
+
+### Shell Layer for Herdr Panes (`herdr-shell/`)
+
+| Path | Role |
+|---|---|
+| `herdr-shell/` | The Warp-style zsh layer for Herdr terminals on the Mac and every server (bash on a server hands Herdr panes to it): a starship prompt in Warp's colors and icons with the command on the next line, autosuggestions, syntax highlighting, completion, Atuin's Ctrl+R, and `ask.zsh`, which sends a question typed at the prompt to Claude (Mac only). `install.sh` puts it in `~/.config/herdr-shell` (a Mac also needs the lines its README gives at the end of `~/.zshrc`); `install-server <machine>` installs it on a server. Details in `herdr-shell/README.md`. |
 
 ### Install, Sync & Utilities
 

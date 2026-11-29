@@ -1,0 +1,19 @@
+## Atuin for Herdr panes: the same file on every machine (~/.config/atuin/config.toml).
+## History stays on this machine: no account, no sync, no update checks.
+auto_sync = false
+update_check = false
+
+## Warp-style Ctrl+R: a fuzzy list that opens under the prompt.
+search_mode = "fuzzy"
+filter_mode = "global"
+style = "compact"
+inline_height = 18
+show_preview = true
+show_help = true
+keymap_mode = "emacs"
+## Enter puts the command on the line for editing instead of running it (like Warp);
+## Tab does the same.
+enter_accept = false
+
+## Never store commands that look like they contain credentials.
+secrets_filter = true

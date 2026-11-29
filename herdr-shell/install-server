@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# Install this Herdr pane layer on servers, or bring them up to date: run on the Mac, through hc.
+#
+#   ~/.config/herdr-shell/install-server <machine>...
+#
+# Every server gets the layer (the user, 2026-11-19): run this after adding a machine to hc.
+# Rerunning is safe. It copies the layer's files again, installs starship and atuin only when
+# the pinned version is missing, imports shell history into atuin only into an empty history, and
+# adds the herdr-shell block to the login shell's rc file once. Whatever it replaces is copied
+# first to ~/.local/share/herdr-warp-setup/backups/<time>/ on that server. It ends by opening a
+# terminal there, checking that the layer answers, and closing it.
+#
+# Login shell bash: a block at the end of ~/.bashrc runs bashrc.bash, which hands Herdr panes to
+# zsh (zdot/). Login shell zsh: a block at the end of ~/.zshrc loads zserver.zsh. Either way the
+# server needs zsh 5.8 or newer; without it, it stops with a note (README: 4vita2 built one).
+# Linux (x86_64, aarch64) and macOS on Apple silicon (max, 2026-11-29) get the pinned starship and
+# atuin release builds; any other system or CPU stops with a note.
+
+set -uo pipefail
+LAYER=$HOME/.config/herdr-shell
+FILES=(atuin.toml bashrc.bash ls_colors.sh palette.sh README.md starship.toml zshrc.zsh zserver.zsh zdot/.zshenv zdot/.zshrc)
+STARSHIP_VERSION=1.27.0
+ATUIN_VERSION=18.24.5
+PLUGINS_FROM=a5k   # its ~/.local/share/herdr-shell/zsh: autosuggestions, highlighting, completions
+STAMP=$(date +%Y%m%d-%H%M%S)
+BLOCK='
+# >>> herdr-shell (bottom): Warp-style layer, Herdr panes only (see ~/.config/herdr-shell) >>>
+if [ -n "${HC_TERMINAL_ID-}" ] && [ -r "$HOME/.config/herdr-shell/bashrc.bash" ]; then
+  . "$HOME/.config/herdr-shell/bashrc.bash"
+fi
+# <<< herdr-shell (bottom) <<<'
+ZBLOCK='
+# >>> herdr-shell: Warp-style layer, Herdr panes only (see ~/.config/herdr-shell) >>>
+# Not for `zsh -c` (agent launches) or without a terminal, as bash does for `bash -c`.
+# One pane without it: HERDR_SHELL=plain zsh
+if [[ -n ${HC_TERMINAL_ID-} && -z ${ZSH_EXECUTION_STRING-} && ${HERDR_SHELL:-zsh} == zsh && -t 0 && -t 1 &&
+      -r $HOME/.config/herdr-shell/zserver.zsh ]]; then
+  source $HOME/.config/herdr-shell/zserver.zsh
+fi
+# <<< herdr-shell <<<'
+
+[ $# -gt 0 ] || { sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+say() { printf '%s: %s\n' "$m" "$*"; }
+rx() { hc exec --on "$m" -- bash -c "$1"; }   # a command on the server
+
+# A release tarball of starship or atuin: downloaded on the server, or here when the server
+# can't download, and sent over. Either way its sha256 is checked before it is installed.
+install_tool() {  # install_tool <name> <version> <release url> <target>
+  local name=$1 version=$2 base=$3 target=$4
+  local file=$name-$target.tar.gz url=$3/v$2/$name-$target.tar.gz
+  local finish="want=\$(cut -d' ' -f1 < $file.sha256 | tr -d '\r\n'); got=\$( (sha256sum $file 2>/dev/null || shasum -a 256 $file) | cut -d' ' -f1)
+    [ \"\$want\" = \"\$got\" ] || { echo 'sha256 mismatch' >&2; exit 1; }
+    mkdir -p ~/.local/bin x && tar xzf $file -C x && install -m 755 \"\$(find x -type f -name $name | head -1)\" ~/.local/bin/$name"
+  rx "set -eu; t=\$(mktemp -d); trap 'rm -rf \"\$t\"' EXIT; cd \"\$t\"
+      curl -fsSL --retry 2 --max-time 300 -o $file $url; curl -fsSL --retry 2 --max-time 60 -o $file.sha256 $url.sha256
+      $finish" >/dev/null 2>&1 && return 0
+  say "$name: no download there; sending it from here"
+  rm -f "$TMP/$file" "$TMP/$file.sha256"
+  (cd "$TMP" && curl -fsSL --retry 2 -o "$file" "$url" && curl -fsSL --retry 2 -o "$file.sha256" "$url.sha256") || return 1
+  tar cf - -C "$TMP" "$file" "$file.sha256" | base64 | hc exec --on "$m" -i -- bash -c \
+    "set -eu; t=\$(mktemp -d); trap 'rm -rf \"\$t\"' EXIT; cd \"\$t\"; base64 -d | tar xf -; $finish" >/dev/null
+}
+
+failed=()
+for m in "$@"; do
+  echo "== $m"
+  # What is there: login shell, CPU, zsh, which parts of the layer it has, threads in use.
+  probe=$(rx 's=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)
+    echo "shell=${s:-$SHELL}"; echo "os=$(uname -s)"; echo "arch=$(uname -m)"
+    echo "zshv=$(zsh -fc "echo \$ZSH_VERSION" 2>/dev/null || echo none)"
+    echo "block=$(grep -qs "herdr-shell (bottom)" ~/.bashrc && echo yes || echo no)"
+    echo "zblock=$(grep -qs "herdr-shell: Warp-style layer" ~/.zshrc && echo yes || echo no)"
+    echo "starship=$(~/.local/bin/starship --version 2>/dev/null | head -1 | cut -d" " -f2)"
+    echo "atuin=$(~/.local/bin/atuin --version 2>/dev/null | cut -d" " -f2)"
+    echo "plugins=$([ -d ~/.local/share/herdr-shell/zsh/zsh-autosuggestions ] && echo yes || echo no)"
+    echo "threads=$([ "$(uname -s)" = Linux ] && ps -L -u "$(id -un)" 2>/dev/null | wc -l)"; echo "limit=$(ulimit -u)"') ||
+    { say "not reachable through hc"; failed+=("$m"); continue; }
+  shell= os= arch= zshv= block= zblock= starship= atuin= plugins= threads= limit=
+  while IFS='=' read -r k v; do
+    case $k in shell|os|arch|zshv|block|zblock|starship|atuin|plugins|threads|limit) printf -v "$k" '%s' "$v" ;; esac
+  done <<<"$probe"
+  # Where the hook goes: the login shell's rc file.
+  case $shell in
+    */bash) rc=.bashrc hook=$BLOCK have=$block check='bash -n ~/.bashrc' marker='herdr-shell (bottom)' hist=bash ;;
+    */zsh)  rc=.zshrc hook=$ZBLOCK have=$zblock check='zsh -n ~/.zshrc' marker='herdr-shell: Warp-style layer' hist=zsh ;;
+    *) say "login shell is '$shell': not installed (the hook is written for bash and zsh)."; failed+=("$m"); continue ;;
+  esac
+  IFS=. read -r zmaj zmin _ <<<"$zshv"
+  if ! [[ $zmaj =~ ^[0-9]+$ && $zmin =~ ^[0-9]+$ ]] || (( zmaj < 5 || (zmaj == 5 && zmin < 8) )); then
+    say "zsh is '$zshv' (5.8+ needed): not installed. README: 4vita2 got zsh 5.8.1 built from source."; failed+=("$m"); continue
+  fi
+  case $os/$arch in
+    Linux/x86_64|Linux/aarch64) target=$arch-unknown-linux-musl ;;
+    Darwin/arm64) target=aarch64-apple-darwin ;;   # macOS on Apple silicon (max)
+    *) say "$os on CPU '$arch': no starship/atuin build for it here: not installed."; failed+=("$m"); continue ;;
+  esac
+
+  # Back up what this run may replace, then make the folders.
+  rx "b=\$HOME/.local/share/herdr-warp-setup/backups/$STAMP; mkdir -p \$b/herdr-shell/zdot \$b/atuin; cd \$HOME
+      for f in ${FILES[*]}; do [ -f .config/herdr-shell/\$f ] && cp -p .config/herdr-shell/\$f \$b/herdr-shell/\$f; done
+      [ -f .config/atuin/config.toml ] && cp -p .config/atuin/config.toml \$b/atuin/
+      [ -f $rc ] && cp -p $rc \$b/$rc
+      find \$b -type d -empty -delete; mkdir -p ~/.config/herdr-shell/zdot ~/.config/atuin ~/.local/bin ~/.local/share" >/dev/null
+
+  # The layer's files, the same everywhere; atuin's config too, unless it is someone's own.
+  ok=1
+  for f in "${FILES[@]}"; do hc file write --on "$m" ".config/herdr-shell/$f" < "$LAYER/$f" >/dev/null || ok=0; done
+  if rx '[ ! -s ~/.config/atuin/config.toml ] || head -1 ~/.config/atuin/config.toml | grep -q "^## Atuin for Herdr panes"'; then
+    hc file write --on "$m" .config/atuin/config.toml < "$LAYER/atuin.toml" >/dev/null || ok=0
+  else
+    say "kept its own ~/.config/atuin/config.toml"
+  fi
+  [[ $ok == 1 ]] || { say "copying the layer's files failed"; failed+=("$m"); continue; }
+  say "layer files copied"
+
+  # Plugins, from the server that keeps them.
+  if [[ $plugins != yes ]]; then
+    if hc exec --on "$PLUGINS_FROM" -- sh -c 'tar czf - -C ~/.local/share --exclude="*.zwc" herdr-shell/zsh | base64 -w0' > "$TMP/plugins.b64" &&
+       hc exec --on "$m" -i -- sh -c 'base64 -d | tar xzf - -C ~/.local/share' < "$TMP/plugins.b64"; then
+      say "plugins copied from $PLUGINS_FROM"
+    else
+      say "plugins not copied ($PLUGINS_FROM unreachable?): no suggestions or highlighting until they are"
+    fi
+  fi
+
+  # starship and atuin, the pinned builds.
+  if [[ $starship != "$STARSHIP_VERSION" ]]; then
+    install_tool starship "$STARSHIP_VERSION" https://github.com/starship/starship/releases/download "$target" &&
+      say "starship $STARSHIP_VERSION installed" || say "starship not installed: the prompt is zsh's own"
+  fi
+  if [[ $atuin != "$ATUIN_VERSION" ]]; then
+    install_tool atuin "$ATUIN_VERSION" https://github.com/atuinsh/atuin/releases/download "$target" &&
+      say "atuin $ATUIN_VERSION installed" || say "atuin not installed: Ctrl+R is zsh's own search"
+  fi
+  # A new atuin history starts with the shell's own (the first write can take seconds on NFS).
+  rx "cd ~; a=~/.local/bin/atuin; [ -x \$a ] && [ -s ~/.${hist}_history ] || exit 0
+      [ -n \"\$(ATUIN_SESSION=0 \$a history list --cmd-only 2>/dev/null | head -1)\" ] && exit 0
+      \$a import $hist >/dev/null 2>&1 && echo \"atuin history: \$(ATUIN_SESSION=0 \$a history list --cmd-only 2>/dev/null | wc -l) commands imported from ~/.${hist}_history\"" |
+    sed "s/^/$m: /"
+
+  # The hook, at the end of the rc file so all of it runs first.
+  if [[ $have != yes ]]; then
+    if printf '%s\n' "$hook" | hc exec --on "$m" -i -- bash -c "grep -qsF '$marker' ~/$rc || cat >> ~/$rc; $check"; then
+      say "~/$rc: herdr-shell block added (the old one is in ~/.local/share/herdr-warp-setup/backups/$STAMP/)"
+    else
+      say "~/$rc block failed"; failed+=("$m"); continue
+    fi
+  fi
+
+  # Check: a new terminal there should come up in the layer. A Vista account may run only 100
+  # threads, and a terminal costs about 8 (hc's own process for it), so skip it when that's near.
+  if [[ $limit =~ ^[0-9]+$ && $threads =~ ^[0-9]+$ ]] && (( threads + 15 > limit )); then
+    say "installed; not checked in a terminal: $threads of $limit threads in use"; continue
+  fi
+  t=$(hc run --bg --on "$m" --json 2>/dev/null | jq -r '.address // empty')
+  if [[ -z $t ]]; then say "installed; could not open a terminal to check"; failed+=("$m"); continue; fi
+  if hc wait "$t" --output "$(printf '\357\220\223')" --timeout 45 >/dev/null 2>&1; then   # the prompt's folder icon, U+F413
+    env -u HC_TERMINAL_ID hc send "$t" ' print -r -- "LAYER zsh=$ZSH_VERSION label=$HERDR_MACHINE address=$(hcme)"' >/dev/null
+    hc wait "$t" --output 'LAYER zsh=[0-9]' --timeout 20 >/dev/null 2>&1
+    got=$(hc read "$t" --lines 12 | grep -m1 -o 'LAYER zsh=[0-9].*')
+    if [[ -n $got ]]; then say "checked in a new terminal: ${got#LAYER }"; else say "a new terminal came up but did not answer"; failed+=("$m"); fi
+  else
+    say "a new terminal did not reach the layer's prompt; its screen:"; hc read "$t" --lines 8 | sed 's/^/    /'
+    failed+=("$m")
+  fi
+  hc kill "$t" >/dev/null 2>&1
+done
+
+if (( ${#failed[@]} )); then echo "not done: ${failed[*]}"; exit 1; fi

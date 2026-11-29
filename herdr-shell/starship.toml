@@ -1,0 +1,134 @@
+# Herdr panes: one Warp-style prompt for every machine (zsh on the Mac, bash on
+# the servers). This exact file is copied to each machine.
+#
+# The context goes on one line, in pieces two spaces apart, and the command on the
+# line below, as in Warp:
+#
+#   person a5k  folder ~/project  branch main ⇡1  file 5 • +191 -60  venv .venv  took 4s  × 1
+#   ▁
+#
+#   machine     servers only (hc's name for the machine)
+#   branch      ⇡ ⇣ commits ahead of / behind its upstream, ≡ stashes, = conflicts
+#   changes     files git status lists (changed, staged or untracked) • lines added and deleted
+#   × 1         the last command failed with this exit code
+#
+# Colors are the text of Warp's prompt chips on its Dracula theme, measured from a
+# Warp screenshot (2026-11-29, converted from Display P3): the path and branch are
+# 50/50 mixes of cyan and green with the foreground; + and - are the theme's green
+# and red; all bold. Warp's chip backgrounds are left out (the user, 2026-11-29: plain
+# pieces read better than pills, whose round ends Herdr draws a full cell deep).
+#
+# Icons are Nerd Font code points. Herdr draws them from its bundled Symbols Nerd
+# Font, so no Nerd Font needs installing. Folder U+F413 (Octicons
+# file-directory), branch U+E725 (Devicons git-branch), file U+F4A5 (Octicons
+# file), person U+F2C0 (Font Awesome user-o, before the machine): the closest
+# to Warp's icons.
+#
+# zshrc.zsh puts the command on its own line below this prompt (a prompt can't
+# end with that line break itself: zsh runs it in $(…), which drops trailing
+# newlines). On TACC, zserver.zsh turns off the three git modules that run git
+# status or git diff (git_status, git_metrics, custom.git_changes): they are slow
+# on Lustre.
+
+"$schema" = 'https://starship.rs/config-schema.json'
+
+add_newline = true          # blank line between commands, like Warp's blocks
+command_timeout = 500
+scan_timeout = 30
+continuation_prompt = "[∙](bright-black) "
+palette = "herdr"
+
+# One piece per line (a line-ending backslash joins them): its modules, then two
+# spaces (one would run into the changes piece's own spaces). A piece whose modules
+# are all empty is left out.
+format = """
+(${env_var.HERDR_MACHINE}  )\
+($directory  )\
+($git_branch$git_status  )\
+($git_state  )\
+(${custom.git_changes}$git_metrics  )\
+($python  )\
+($conda  )\
+($cmd_duration  )\
+($status  )"""
+
+[palettes.herdr]
+path = "#c1f0f7"            # cyan #8be9fd mixed 50/50 with the foreground #f8f8f2
+folder = "#b3dee5"          # the folder icon, a little dimmer than the path
+branch = "#a4f9b6"          # green #50fa7b mixed 50/50 with the foreground
+sub = "#a6a7a8"             # secondary text: counts, separators, labels, the file icon
+added = "#50fa7b"           # the theme's green
+deleted = "#ff5555"         # the theme's red
+machine = "#dac5f5"         # purple #bd93f9 mixed 50/50 with the foreground
+env = "#f4f9bf"             # yellow #f1fa8c mixed 50/50 with the foreground
+time = "#fbd8af"            # orange #ffb86c mixed 50/50 with the foreground
+
+# Set by ~/.config/herdr-shell/bashrc.bash and zserver.zsh on the servers; unset on the Mac.
+[env_var.HERDR_MACHINE]
+format = "[ ]($style)[$env_value]($style)"
+style = "bold fg:machine"
+
+[directory]
+style = "bold fg:path"
+truncation_length = 4
+truncate_to_repo = false
+truncation_symbol = "…/"
+read_only = " "
+read_only_style = "bold fg:deleted"
+format = "[ ](bold fg:folder)[$path]($style)[$read_only]($read_only_style)"
+
+# The branch piece: git_branch, then git_status's ahead/behind, stashes and conflicts.
+[git_branch]
+symbol = " "
+style = "bold fg:branch"
+format = "[$symbol$branch(:$remote_branch)]($style)"
+
+[git_status]
+style = "bold fg:sub"
+format = "([ $conflicted$stashed$ahead_behind]($style))"
+conflicted = "=${count} "
+stashed = "≡${count} "
+ahead = "⇡${count}"
+behind = "⇣${count}"
+diverged = "⇡${ahead_count}⇣${behind_count}"
+up_to_date = ""
+
+[git_state]
+style = "bold fg:time"
+format = "[$state( $progress_current/$progress_total)]($style)"
+
+# The changes piece, as Warp shows it: how many files git status lists, then the
+# lines added and deleted since the last commit (git_metrics).
+[custom.git_changes]
+description = "How many files git status lists: changed, staged or untracked"
+command = "n=$(git status --porcelain 2>/dev/null | wc -l | tr -d ' '); [ \"$n\" -gt 0 ] && echo \"$n\""
+require_repo = true
+when = true
+shell = ["sh"]
+style = "bold fg:sub"
+format = "([ ](bold fg:sub)[$output]($style))"
+
+[git_metrics]
+disabled = false
+added_style = "bold fg:added"
+deleted_style = "bold fg:deleted"
+format = "([ •](bold fg:sub)([ +$added]($added_style))([ -$deleted]($deleted_style)))"
+
+[python]
+format = "[venv ](bold fg:sub)[$virtualenv](bold fg:env)"
+detect_extensions = []
+detect_files = []
+detect_folders = []
+detect_env_vars = ["VIRTUAL_ENV"]
+
+[conda]
+format = "[conda ](bold fg:sub)[$environment](bold fg:env)"
+ignore_base = false
+
+[cmd_duration]
+min_time = 2_000
+format = "[took ](bold fg:sub)[$duration](bold fg:time)"
+
+[status]
+disabled = false
+format = "[× $status](bold fg:deleted)"

@@ -35,8 +35,9 @@ ITEMS=(
   "agent-plugin/antigravity/statusline.sh|$HOME/.config/antigravity/statusline.sh"
   "agent-plugin/antigravity/edit-guard.py|$HOME/.local/bin/agy-edit-guard"
   "raycast/postkey.c|$HOME/.local/share/postkey/postkey.c"
+  "herdr-shell/|$HOME/.config/herdr-shell/"
 )
-SKIP=(--exclude gpui-kit.d.ts --exclude jsconfig.json --exclude .DS_Store
+SKIP=(--exclude gpui-kit.d.ts --exclude jsconfig.json --exclude .DS_Store --exclude __pycache__/
   --exclude /tsconfig.json --exclude /.claude-plugin/types/)
 
 # The Raycast script lives in whichever Raycast script folder holds it already;

@@ -120,6 +120,12 @@ git clone https://github.com/zhuconv/herdr-config.git ~/herdr-config
 
 在 Slurm 集群上，计算节点里的钩子会通过 SSH（`$HC_VIA` 或 `$SLURM_SUBMIT_HOST`）把会话节点信息传回登录节点，因此直接点窗格头部的 **Fork** 也能在同一个计算节点上拉起副本。
 
+Herdr 终端里的 Warp 风格 shell 层（`herdr-shell/`）用它自己的脚本装到服务器上，同时装好 starship、Atuin 和 zsh 插件：
+
+```sh
+~/.config/herdr-shell/install-server <machine>...
+```
+
 ### 3. 保存与多 Mac 同步
 
 ```sh
@@ -169,6 +175,12 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `agent-plugin/claude/` | Claude Code `short-names` Mod（短命令别名）、`accounts` Mod（`/auth`、`/auth-all`、`signin`、`#acct=` 链接标）、状态栏脚本 `statusline.sh`（Claude Code 没传用量时，最多一分钟问一次 Anthropic 的用量接口）及 `settings.json` 安装脚本（状态栏那个会保留你自己设的状态栏）。`builtin-skills/` 是私有子模块：Claude Code 自带 `artifact-design` skill 的 Yours 版，改编自 [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts) 提取的原文；因为文字是 Anthropic 的，所以不公开。拉得到这个子模块的机器上，`install.sh` 会把它链接给三个 agent，拉不到时 Claude Code 用它自带的。 |
 | `agent-plugin/codex/` | Herdr 终端内自动加 `--no-daemon` 的 Shell 包装（`codex.sh`）、钩子注册与 `codex-hooks-trust` 自动信任工具。`tui.toml` 存它的状态栏项目和主题：`add-statusline.py` 把它们写进 `~/.codex/config.toml` 的 `[tui]`（`install.sh`），也抄回仓库（`save.sh`），这个文件的其余内容不进仓库。 |
 | `agent-plugin/antigravity/` | 为 `agy` 自动配置 `~/.gemini` 下的 `agent-note` 钩子、`PreToolUse` 编辑安全护栏（`edit-guard.py` / `add-edit-guard.py`）、会话名终端标题命令与状态栏（`statusline.sh`，由 `add-statusline.py` 设置）。 |
+
+### Herdr 终端的 Shell 层（`herdr-shell/`）
+
+| 路径 | 作用 |
+|---|---|
+| `herdr-shell/` | Mac 和每台服务器上 Herdr 终端的 Warp 风格 zsh 层（服务器上 bash 会把 Herdr pane 交给它）：Warp 配色和图标的 starship 提示行、命令在下一行，自动建议、语法高亮、补全、Atuin 的 Ctrl+R，还有 `ask.zsh`（在提示符下打的问题直接问 Claude，仅 Mac）。`install.sh` 把它放到 `~/.config/herdr-shell`（新 Mac 还要在 `~/.zshrc` 末尾加上它 README 里给的几行）；`install-server <machine>` 把它装到服务器上。详见 `herdr-shell/README.md`。 |
 
 ### 安装同步与辅助脚本
 

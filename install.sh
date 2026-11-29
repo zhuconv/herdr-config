@@ -147,7 +147,7 @@ keep() { # keep <live path>: copy it into the backup before it changes
 
 for item in "${ITEMS[@]}"; do
   src=${item%%|*} dst=${item#*|}
-  if [ -e "${dst%/}" ] && ! diff -rq -x gpui-kit.d.ts -x jsconfig.json -x .DS_Store -x tsconfig.json -x types "${src%/}" "${dst%/}" >/dev/null 2>&1; then
+  if [ -e "${dst%/}" ] && ! diff -rq -x gpui-kit.d.ts -x jsconfig.json -x .DS_Store -x tsconfig.json -x types -x __pycache__ "${src%/}" "${dst%/}" >/dev/null 2>&1; then
     keep "${dst%/}"
   fi
   mkdir -p "$(dirname "${dst%/}")"
