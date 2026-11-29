@@ -4,7 +4,7 @@
 # The context goes on one line, in pieces two spaces apart, and the command on the
 # line below, as in Warp:
 #
-#   person a5k  folder ~/project  branch main ⇡1  file 5 • +191 -60  venv .venv  took 4s  × 1
+#   a5k  folder ~/project  branch main ⇡1  file 5 • +191 -60  venv .venv  took 4s  × 1
 #   ▁
 #
 #   machine     servers only (hc's name for the machine)
@@ -21,8 +21,7 @@
 # Icons are Nerd Font code points. Herdr draws them from its bundled Symbols Nerd
 # Font, so no Nerd Font needs installing. Folder U+F413 (Octicons
 # file-directory), branch U+E725 (Devicons git-branch), file U+F4A5 (Octicons
-# file), person U+F2C0 (Font Awesome user-o, before the machine): the closest
-# to Warp's icons.
+# file): the closest to Warp's icons. The machine name has none (the user, 2026-11-29).
 #
 # zshrc.zsh puts the command on its own line below this prompt (a prompt can't
 # end with that line break itself: zsh runs it in $(…), which drops trailing
@@ -65,7 +64,7 @@ time = "#fbd8af"            # orange #ffb86c mixed 50/50 with the foreground
 
 # Set by ~/.config/herdr-shell/bashrc.bash and zserver.zsh on the servers; unset on the Mac.
 [env_var.HERDR_MACHINE]
-format = "[ ]($style)[$env_value]($style)"
+format = "[$env_value]($style)"
 style = "bold fg:machine"
 
 [directory]

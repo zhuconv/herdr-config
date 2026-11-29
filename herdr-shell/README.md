@@ -122,8 +122,8 @@ grays don't):
   chip backgrounds. Pills were tried and dropped the same day: Herdr draws their Powerline ends
   (U+E0B4/U+E0B6) as half circles a full cell deep, with no radius setting, which left too much
   room at the ends and between chips.
-- Icons come from Herdr's bundled Symbols Nerd Font, so Hack needs no Nerd Font: person U+F2C0
-  (before the machine), folder U+F413, branch U+E725, file U+F4A5.
+- Icons come from Herdr's bundled Symbols Nerd Font, so Hack needs no Nerd Font: folder U+F413,
+  branch U+E725, file U+F4A5 (the machine name has none).
 - Not in Herdr 0.1.18: a blinking cursor, click-to-move on the command line, a bar cursor shorter
   than the row (it grows with Terminal line height); an unfocused pane's cursor is a hollow box.
   Rows are all one height, so a gap before the command could only be a whole blank line: none
