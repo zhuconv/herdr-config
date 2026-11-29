@@ -57,9 +57,15 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
             self.assertIn("[mcp_servers.artifact-site]", (home / ".codex/config.toml").read_text(encoding="utf-8"))
             agy_mcp = json.loads((home / ".gemini/config/mcp_config.json").read_text(encoding="utf-8"))
             self.assertIn("artifact-site", agy_mcp["mcpServers"])
-            self.assertEqual(st["skillOverrides"], {"artifact-capabilities": "off"})
+            self.assertEqual(
+                st["skillOverrides"],
+                {"artifact-capabilities": "off", "artifact-diagramming": "off"},
+            )
+            self.assertIn("diagram-design", (home / ".claude/CLAUDE.md").read_text(encoding="utf-8"))
+            self.assertIn("diagram-design", (home / ".codex/AGENTS.md").read_text(encoding="utf-8"))
             # agy loads ~/.gemini/GEMINI.md and ~/.gemini/config/AGENTS.md alike: the section goes in one.
             self.assertIn("# Unified Artifacts", (home / ".gemini/GEMINI.md").read_text(encoding="utf-8"))
+            self.assertIn("diagram-design", (home / ".gemini/GEMINI.md").read_text(encoding="utf-8"))
             self.assertFalse((home / ".gemini/config/AGENTS.md").exists())
 
             # Second run must be a complete no-op (no stdout, no extra .bak files).
@@ -83,7 +89,10 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
                 env.pop(k, None)
             subprocess.run(["python3", str(ADD_SCRIPT)], env=env, capture_output=True, text=True, check=True)
             st = json.loads((home / ".claude/settings.json").read_text(encoding="utf-8"))
-            self.assertEqual(st["skillOverrides"], {"artifact-capabilities": "on", "dataviz": "off"})
+            self.assertEqual(
+                st["skillOverrides"],
+                {"artifact-capabilities": "on", "dataviz": "off", "artifact-diagramming": "off"},
+            )
             gemini = (home / ".gemini/GEMINI.md").read_text(encoding="utf-8")
             self.assertTrue(gemini.startswith("# Before\n\nKeep me.\n\n# Unified Artifacts"), gemini[:80])
             self.assertNotIn("Old text.", gemini)

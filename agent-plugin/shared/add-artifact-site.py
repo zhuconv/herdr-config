@@ -5,7 +5,8 @@
   config folder already exists).
 - Claude Code's ~/.claude/settings.json: denies the built-in claude.ai `Artifact` tool so
   sessions never fall back to account-locked claude.ai pages, turns off its claude.ai-only
-  `artifact-capabilities` skill (skillOverrides), and allows `mcp__artifact-site__*`,
+  `artifact-capabilities` and built-in `artifact-diagramming` skills (`skillOverrides`; diagrams
+  use `diagram-design` across all three agents), and allows `mcp__artifact-site__*`,
   `Bash(artifact-site:*)` and `Bash(artifact-md:*)`.
 - The Unified Artifacts section (when to publish without being asked, and how) in
   ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md and ~/.gemini/GEMINI.md (where each agent's folder
@@ -60,7 +61,7 @@ An artifact is a page published to Yours (`{base_url}`): one library shared by C
 - A short answer, only your own verdict ("should we ship this?"), advice about the code in front of you, or a summary of what you just changed or checked stays in the chat. When something might be passed along but nobody said so, offer a page in one line instead of publishing it.
 - Never publish a page that imitates a real person, organization or record, or content the user presented as sensitive: write the file and let the user decide. Read every file you didn't write in full before publishing it.
 
-**How**: load the `artifact-design` skill (where installed) before writing any artifact; the `artifact-site` skill covers the rest of the CLI.
+**How**: load `diagram-design` (where installed) whenever drawing or redrawing a diagram (architecture, flow, sequence, state, swimlane, schema, timeline, or Mermaid/draw.io/Excalidraw/PlantUML imports — publish its HTML directly, or export SVG/PNG when asked for a repo file), and load `artifact-design` before writing any other artifact; the `artifact-site` skill covers the rest of the CLI.
 - HTML page or folder: `artifact-site publish <page.html|dir> --title "<Title>"`. A text document meant to be read as text (a spec, a review, notes): `artifact-md publish <file.md> --title "<Title>"`. PDF / DOCX / PPTX: `artifact-site publish <file> --title "<Title>"`.
 - Reply with the `/s/<slug>` link and say it is private. Change access only when asked: `artifact-site visibility <slug> unlisted` (anyone with the link).
 - Changes go to the same work, never a duplicate: `artifact-md update <slug> <file.md>`; otherwise `artifact-site info <slug> --json` for the `versionId`, then `artifact-site update <slug> <path> --expected-version <ver_…>` (or `artifact-site edit <slug> <file> --file <path in the work> --expected-version <ver_…>` for one file).
@@ -151,8 +152,11 @@ def setup_claude(block: str) -> None:
         if rule not in allow:
             allow.append(rule)
     # artifact-capabilities serves claude.ai's page runtime (databases, connectors, window.claude),
-    # which Yours lacks; "off" hides it from the skill list. A value of your own stays.
-    st.setdefault("skillOverrides", {}).setdefault("artifact-capabilities", "off")
+    # which Yours lacks, and diagram-design replaces built-in artifact-diagramming across all three
+    # agents; "off" hides both from Claude Code's skill list. A value of your own stays.
+    overrides = st.setdefault("skillOverrides", {})
+    overrides.setdefault("artifact-capabilities", "off")
+    overrides.setdefault("artifact-diagramming", "off")
     if json.dumps(st, sort_keys=True) != st_before:
         _save_json(settings_path, st)
         changed.append("~/.claude/settings.json")
