@@ -508,10 +508,18 @@ def agy_made_title(cid):
 # Code's built-in sec-default mod, seated for Team and Enterprise logins, sends every classic.* event
 # past the mods a person installs, so it never ran there; settings hooks, as this one, still run.
 
-TITLE_ASK = ("Shorten the title an agent gave a coding session into a name of two to five English words, for picking the "
-             "session out of a list. Keep the specific names it mentions (projects, tools, models, files, errors) instead of "
-             "a word that sums them up. Translate other languages by meaning, using the first message for context. No IDs. "
-             "Answer with the name only.")  # name_words drops what else a name shouldn't hold
+# Examples, and how words are counted, are what keep Haiku within five: told "two to five words", it shortened
+# the title in place and counted GitHub Actions or re-run as one word (7 of 24 long titles fit; 22 of 24 with these).
+TITLE_ASK = """Name a coding session in at most five words, for picking it out of a list, from the title its agent gave it. Every word counts, the words of a name too: GitHub Actions is two words, and so is re-run. Name the one thing the session is about, with its most specific name, and leave out the rest of the title: request verbs, reasons, where and when. Translate other languages by meaning, using the first message for context. No IDs. Answer with the name only.
+
+Title: Investigate why the nightly export job times out for tenants with large invoices
+Name: Export job timeout
+
+Title: Add OAuth login with Google and GitHub to the admin dashboard and the mobile app
+Name: Admin OAuth login
+
+Title: 给论文的实验部分补充消融实验并重画所有图表
+Name: Paper ablation figures"""  # name_words drops what else a name shouldn't hold
 TITLE_LANGUAGE = "Write the name in English, whatever the language of the title; keep code identifiers as written."
 SMALL_WORDS = {"a", "an", "and", "the", "of", "in", "on", "for", "with", "our"}  # never in a name
 LINK_WORDS = SMALL_WORDS | {"after", "before", "to", "from", "by", "via", "at", "into", "onto", "over", "under", "without",
@@ -572,14 +580,18 @@ def fitting_words(text):
 
 
 def cut_words(text):
-    """A name too long for NAME_WORDS words, cut where a phrase ends: the longest head before a
-    linking word (after, to, with...) that keeps two words or more; else its first NAME_WORDS words.
-    Haiku answers some long titles with seven to nine words, and a plain cut left
-    flaky-checkpoint-resume-test-after."""
+    """A name too long for NAME_WORDS words, made to fit: without the linking words standing alone in
+    it (to, vs, after...; not the in of sign-in) when that's enough (Express to Fastify migration);
+    else cut where a phrase ends, at the longest head before one that keeps two words or more; else
+    its first NAME_WORDS words. A plain cut left flaky-checkpoint-resume-test-after."""
     raw = text.split()
+    linking = [i > 0 and word.strip(",.;:!?\"'“”").lower() in LINK_WORDS for i, word in enumerate(raw)]
+    words = fitting_words(" ".join(word for word, link in zip(raw, linking) if not link))
+    if 2 <= len(words) <= NAME_WORDS:
+        return words
     best = None
-    for i, word in enumerate(raw):
-        if i and word.strip(",.;:!?\"'“”").lower() in LINK_WORDS:
+    for i, link in enumerate(linking):
+        if link:
             head = fitting_words(" ".join(raw[:i]))
             if 2 <= len(head) <= NAME_WORDS:
                 best = head
@@ -688,7 +700,7 @@ def title_name(title, first="", wait=60):
         return plain
     first = name_gist(first)
     context = f"<first-message>\n{first}\n</first-message>\n\n" if first else ""
-    return answer_name(haiku(TITLE_ASK, f"<title>\n{title}\n</title>\n\n{context}{TITLE_LANGUAGE}\n\nThe shorter name:", wait))
+    return answer_name(haiku(TITLE_ASK, f"<title>\n{title}\n</title>\n\n{context}{TITLE_LANGUAGE}\n\nName (at most five words):", wait))
 
 
 def made_name(agent, own_title, first):

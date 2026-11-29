@@ -70,8 +70,9 @@ class TitleNameTest(Stubbed):
             self.assertEqual(note.answer_name(answer), name, answer)
         self.assertIsNone(note.answer_name("None."))
 
-    def test_a_long_answer_is_cut_where_a_phrase_ends(self) -> None:
-        for answer, name in [("Fix flaky checkpoint resume test after data loader refactor", "flaky-checkpoint-resume-test"),
+    def test_a_long_answer_loses_its_linking_words_or_is_cut_where_a_phrase_ends(self) -> None:
+        for answer, name in [("Auth service Express to Fastify migration", "auth-service-express-fastify-migration"),
+                             ("Fix flaky checkpoint resume test after data loader refactor", "flaky-checkpoint-resume-test"),
                              ("S3 upload retry with backoff for export worker", "s3-upload-retry-backoff"),
                              ("GitHub Actions docs deploy to Cloudflare Pages", "github-actions-docs-deploy"),
                              ("Redis and Memcached eviction policy benchmark results",  # no head of two words or more
@@ -88,6 +89,7 @@ class TitleNameTest(Stubbed):
         self.assertEqual(system, note.TITLE_ASK)
         self.assertIn("<title>\n订单导出 CSV 乱码\n</title>", message)
         self.assertIn("<first-message>\n导出订单的 CSV 里中文是乱码\n</first-message>", message)
+        self.assertTrue(message.endswith("Name (at most five words):"), message)  # the limit, last thing Haiku reads
         self.answer = None
         self.assertIsNone(note.title_name("Raft 共识算法简介"))  # a failed call
         self.assertIsNone(note.title_name("  "))
