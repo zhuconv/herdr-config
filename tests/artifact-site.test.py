@@ -87,7 +87,7 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
             gemini = (home / ".gemini/GEMINI.md").read_text(encoding="utf-8")
             self.assertTrue(gemini.startswith("# Before\n\nKeep me.\n\n# Unified Artifacts"), gemini[:80])
             self.assertNotIn("Old text.", gemini)
-            self.assertIn("Publish without being asked", gemini)
+            self.assertIn("You may publish without being asked", gemini)
             self.assertTrue(gemini.endswith("\n# After\n\nStays.\n"), gemini[-60:])
 
     def test_codex_tables_after_its_section_stay(self) -> None:
