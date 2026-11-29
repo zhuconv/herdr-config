@@ -43,7 +43,7 @@
 
 | 功能 | 作用与体验 |
 |---|---|
-| **一个 Agent 一个名字** | 窗格头、Tab、Agents 列表、`⌃Tab` 与系统通知统一显示真实会话名。改单 Agent Tab 名会自动同步修改 Claude / `agy` 会话名；新 Claude 会话由 Haiku 用两三个词自动概括首条消息起名。 |
+| **一个 Agent 一个名字** | 窗格头、Tab、Agents 列表、`⌃Tab` 与系统通知统一显示真实会话名。改单 Agent Tab 名会自动同步修改 Claude / `agy` 会话名；新的 Claude、Codex、`agy` 会话都由 Haiku 概括首条消息，起一个 2–5 个词的英文名（中文消息也是英文名）。 |
 | **`⌃Tab` 上下文预览卡片** | 按最近访问顺序在所有窗格（前台 Agent、后台会话、Shell、分屏另一半）间切换，卡片实时展示最近一条 Prompt、回复结尾及 Codex 待批准动作。 |
 | **全局 `⌘G` 跳转与边框光晕** | 配合 Raycast 在任意 App 按 `⌘G` 直达最近响铃的窗格；目标窗格边框外亮起同色呼吸光晕后淡出，在多分屏里也能一眼定位。 |
 | **退出后原位接回（`⌘⇧T`）** | 独占窗格的 Agent 退出（`Ctrl+C`、`/exit`、崩溃）时自动收起窗格；按 `⌘⇧T` 直接在原位置接回对话（`claude --resume`、`agy --conversation`），若已在别处运行则直接跳转不重开。 |
@@ -163,10 +163,10 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 
 | 路径 | 职责说明 |
 |---|---|
-| `agent-plugin/shared/agent-note` | **Claude Code**、**Codex**（`agent-note codex`）与 **Antigravity**（`agent-note antigravity` + `agent-note agy-title`）共用的核心钩子：维护 `⌃Tab` 卡片、追踪 `claude attach` 后台状态、记录计算节点主机名供 Fork 使用，并屏蔽空闲压缩假提醒。 |
+| `agent-plugin/shared/agent-note` | **Claude Code**、**Codex**（`agent-note codex`）与 **Antigravity**（`agent-note antigravity` + `agent-note agy-title`）共用的核心钩子：维护 `⌃Tab` 卡片、给新会话起简短英文名（Claude 的经由 `agent-note claude-name`：一个回答即会话名的 `UserPromptSubmit` 钩子）、追踪 `claude attach` 后台状态、记录计算节点主机名供 Fork 使用，并屏蔽空闲压缩假提醒。 |
 | `agent-plugin/shared/artifact-site-mcp`、`artifact-md`、`add-artifact-site.py` | 三端共用的 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 接入：本地 stdio MCP 启动器（优先调 Node 24 CLI，无 Node 服务器自动回退纯 Python 3.9+ HTTP 转发）、Markdown/Mermaid/KaTeX 单页渲染发布器（`artifact-md`），以及幂等三端配置脚本（MCP、写进各家全局规则的发布与 `diagram-design` 画图路由规则、禁用内置 `Artifact` 工具并隐藏 `artifact-capabilities` 与内置 `artifact-diagramming`）。 |
 | `agent-plugin/shared/skills/hc-workers/`、`hc-find/` | 跨机器 Worker 调度（含 Slurm 集群指南 `vista.md`）与按名查找会话/读取记录的共享 Skill，统一装入 `~/.agents/skills/` 并软链至 `~/.claude/skills/`（同时 `install.sh` 通过 `npx skills` 将 `cathrynlavery/diagram-design` 装入 `~/.agents/skills/diagram-design` 并软链给三端）。 |
-| `agent-plugin/claude/` | Claude Code `short-names` Mod（短命令别名 + Haiku 自动起名）、`accounts` Mod（`/auth`、`/auth-all`、`signin`、`#acct=` 链接标）、状态栏脚本 `statusline.sh`（Claude Code 没传用量时，最多一分钟问一次 Anthropic 的用量接口）及 `settings.json` 安装脚本（状态栏那个会保留你自己设的状态栏）。`builtin-skills/` 是私有子模块：Claude Code 自带 `artifact-design` skill 的 Yours 版，改编自 [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts) 提取的原文；因为文字是 Anthropic 的，所以不公开。拉得到这个子模块的机器上，`install.sh` 会把它链接给三个 agent，拉不到时 Claude Code 用它自带的。 |
+| `agent-plugin/claude/` | Claude Code `short-names` Mod（短命令别名）、`accounts` Mod（`/auth`、`/auth-all`、`signin`、`#acct=` 链接标）、状态栏脚本 `statusline.sh`（Claude Code 没传用量时，最多一分钟问一次 Anthropic 的用量接口）及 `settings.json` 安装脚本（状态栏那个会保留你自己设的状态栏）。`builtin-skills/` 是私有子模块：Claude Code 自带 `artifact-design` skill 的 Yours 版，改编自 [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts) 提取的原文；因为文字是 Anthropic 的，所以不公开。拉得到这个子模块的机器上，`install.sh` 会把它链接给三个 agent，拉不到时 Claude Code 用它自带的。 |
 | `agent-plugin/codex/` | Herdr 终端内自动加 `--no-daemon` 的 Shell 包装（`codex.sh`）、钩子注册与 `codex-hooks-trust` 自动信任工具。`tui.toml` 存它的状态栏项目和主题：`add-statusline.py` 把它们写进 `~/.codex/config.toml` 的 `[tui]`（`install.sh`），也抄回仓库（`save.sh`），这个文件的其余内容不进仓库。 |
 | `agent-plugin/antigravity/` | 为 `agy` 自动配置 `~/.gemini` 下的 `agent-note` 钩子、`PreToolUse` 编辑安全护栏（`edit-guard.py` / `add-edit-guard.py`）、会话名终端标题命令与状态栏（`statusline.sh`，由 `add-statusline.py` 设置）。 |
 

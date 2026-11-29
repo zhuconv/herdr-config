@@ -27,7 +27,8 @@ daemon's, from whichever terminal started the daemon. Its labels go on every ter
 it, found through hc: each running `claude attach <its id>`, else a `claude` window (`claude
 --resume` on a background job) titled with the job's name. Outside hc it does nothing. It
 prints nothing (a UserPromptSubmit or SessionStart hook's output would join the conversation)
-and always exits 0, so it never gets in Claude's way.
+and always exits 0, so it never gets in Claude's way; Claude doesn't wait for it either (async).
+`agent-note claude-name` is the exception: see "Session names".
 
 note.bg: a background session on a machine without Herdr's app (a server) also says its state
 there, for the tab bar on the Mac, which watches only the Mac's own records of Claude's
@@ -66,11 +67,12 @@ The Antigravity CLI (agy) runs it twice over: as `agent-note antigravity`, its h
 agy-title`, its title command (~/.gemini/antigravity-cli/settings.json "title", see agy_title()),
 which names its terminal after the conversation, as Claude names its own after the session.
 
-Session names: Codex and agy name a new session themselves, in the language of its first message
-("CRDT 解释", "Raft 共识算法简介"), and often at length. Their hooks here give it a short English
-name instead, two to five words, the way the short-names mod names Claude's sessions (see
-"session names" below). `agent-note name <message>` prints the name a
-message would get.
+Session names: Claude, Codex and agy name a new session themselves, in the language of its first
+message ("CRDT 解释", "Raft 共识算法简介"), Codex and agy often at length. Their hooks here give it a
+short English name instead, two to five words, whatever the message's language (see "session
+names" below). Claude's comes from `agent-note claude-name`, a UserPromptSubmit hook that Claude
+waits for and whose JSON answer (hookSpecificOutput.sessionTitle) is the session's name.
+`agent-note name <message>` prints the name a message would get.
 """
 import base64
 import glob
@@ -95,6 +97,8 @@ def main():
     if mode == ["antigravity"]:
         print("{}", flush=True)  # agy reads a JSON object from every hook; this one asks nothing
     event = json.load(sys.stdin)
+    if mode == ["claude-name"]:
+        return claude_name(event)
     if mode == ["codex"]:
         return codex(event)
     if mode == ["antigravity"]:
@@ -484,12 +488,15 @@ def agy_made_title(cid):
 
 
 # ---- session names ------------------------------------------------------------------------------
-# A new Codex or agy session gets a short English name, as the short-names mod names Claude's
-# (agent-plugin/claude/mods/short-names/hooks/register.ts, whose ASK is NAME_ASK: change both).
-# Haiku makes it, through the `claude` on the session's machine (none there: the agent's own name
-# stays), from the session's first message, or a later one when that held no task yet. A name a
-# person gave (/rename) stays. agy shows it in its terminal's title (agy_title); Codex takes it with
-# a /rename typed into its box (codex_rename). What was given is kept in NAMES, by session.
+# A new Claude, Codex or agy session gets a short English name. Haiku makes it, through the `claude`
+# on the session's machine (none there: the agent's own name stays), from the session's first
+# message, or a later one when that held no task yet. A name a person gave (/rename) stays. Claude
+# takes it as the sessionTitle its UserPromptSubmit hook answers (claude_name); agy shows it in its
+# terminal's title (agy_title); Codex takes it with a /rename typed into its box (codex_rename).
+# What was given is kept in NAMES, by session.
+# Claude's came from the short-names mod (a classic.UserPromptSubmit hook) until 2026-11-29. Claude
+# Code's built-in sec-default mod, seated for Team and Enterprise logins, sends every classic.* event
+# past the mods a person installs, so it never ran there; settings hooks, as this one, still run.
 
 NAME_ASK = """You name coding-agent sessions so a person can pick one out of a long list. Given a session's first message, answer with the session's name: what the work is about, as a noun phrase of two to five English words in sentence case (capitalize the first word, plus proper nouns, acronyms and code identifiers as written), like OAuth token retry, CSV export, Paper intro or Trainer GPU OOM.
 
@@ -504,6 +511,7 @@ Answer with the name alone."""
 NAME_LANGUAGE = "Write the name in English, whatever the language of the message; keep code identifiers as written."
 NAME_WITHIN = 3  # prompts that may name a session; one still unnamed after them keeps its agent's name
 NAME_WORDS, NAME_MAX = 5, 48  # the longest name, in words and in characters
+NAME_WAIT = 8  # seconds a Claude prompt may wait for its session's name (about two, as a rule)
 NAMES = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "agent-note", "names")
 CODEX_HINTS = ("Ask Codex to do anything", "Ask a follow-up question")  # an empty box shows one
 
@@ -545,10 +553,11 @@ def claude_env():
     return env
 
 
-def short_name(prompt):
+def short_name(prompt, wait=60):
     """A session's short English name (NAME_ASK) from a message: one Haiku call through this
     machine's `claude`, with no settings, tools or MCP servers loaded and nothing saved (a couple
-    of seconds). None when there's no claude, the call fails, or the message holds no task yet."""
+    of seconds, at most wait). None when there's no claude, the call fails, or the message holds no
+    task yet."""
     text = name_gist(prompt)
     if len(re.sub(r"\s", "", text)) < 4:
         return None
@@ -560,7 +569,7 @@ def short_name(prompt):
            "--system-prompt", NAME_ASK]
     try:
         out = subprocess.run(cmd, input=f"<message>\n{text}\n</message>\n\n{NAME_LANGUAGE}\n\nThe session's name:", capture_output=True,
-                             text=True, timeout=60, env=claude_env(), cwd=os.path.expanduser("~"))
+                             text=True, timeout=wait, env=claude_env(), cwd=os.path.expanduser("~"))
     except (OSError, subprocess.SubprocessError):
         return None
     return as_name(out.stdout) if out.returncode == 0 else None
@@ -629,6 +638,32 @@ def name_session(agent, sid, message, take=None):
             os.remove(lock)
         except OSError:
             pass
+
+
+def claude_name(event):
+    """A prompt in a Claude session, as `agent-note claude-name`: the UserPromptSubmit hook that
+    Claude waits for (add-agent-note.py). A session with no name gets one, printed as the hook's
+    sessionTitle, which Claude takes as /rename gives a name (the box's frame, the terminal's
+    title, /resume) and then makes no title of its own. Only a person's prompts name it (source
+    "user", or none from a build that doesn't say yet; not -p runs, peers' messages or wakeups),
+    and only its first NAME_WITHIN: a resumed session with a history keeps going unnamed. The
+    prompt waits for the name, two seconds or so, at most NAME_WAIT; when the call fails, or the
+    message holds no task yet, the next prompt tries again. Any other prompt is through in a few
+    milliseconds."""
+    sid, prompt = event.get("session_id"), event.get("prompt") or ""
+    if not sid or (event.get("session_title") or "").strip() or (event.get("source") or "user") != "user" or event.get("agent_id"):
+        return
+    if len(re.sub(r"\s", "", name_gist(prompt))) < 4 or given_name("claude", sid) or tries("claude", sid) >= NAME_WITHIN:
+        return
+    if prompts_before(event.get("transcript_path")) >= NAME_WITHIN:
+        put(name_file("claude", sid, ".tries"), str(NAME_WITHIN))  # so the next prompts don't count again
+        return
+    name = short_name(prompt, wait=NAME_WAIT)
+    if not name:
+        put(name_file("claude", sid, ".tries"), str(tries("claude", sid) + 1))
+        return
+    put(name_file("claude", sid), name)
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": name}}), flush=True)
 
 
 def agy_name(cid, prompt, path=None, own=None):
@@ -1128,20 +1163,50 @@ def tail_entries(path):
             continue
 
 
+def typed(entry):
+    """A Claude transcript entry's text when it's a typed user message (not a tool result, summary
+    or command), on one line; else None."""
+    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isCompactSummary") or entry.get("isVisibleInTranscriptOnly"):
+        return None
+    content = (entry.get("message") or {}).get("content")
+    text = content if isinstance(content, str) else " ".join(
+        b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+    text = " ".join(text.split())
+    return text if text and not re.match(r"<(command-|local-command|system-reminder)", text) else None
+
+
 def last_prompt(path):
     """The start of the last prompt in a transcript: Claude Code records each in a "last-prompt"
-    entry; else the last typed user message (not a tool result, summary or command)."""
+    entry; else the last typed user message."""
     for entry in tail_entries(path):
         if entry.get("type") == "last-prompt" and (entry.get("lastPrompt") or "").strip():
             return " ".join(entry["lastPrompt"].split())[:160]
-        if entry.get("type") == "user" and not (entry.get("isMeta") or entry.get("isCompactSummary") or entry.get("isVisibleInTranscriptOnly")):
-            content = (entry.get("message") or {}).get("content")
-            text = content if isinstance(content, str) else " ".join(
-                b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
-            text = " ".join(text.split())
-            if text and not re.match(r"<(command-|local-command|system-reminder)", text):
-                return text[:160]
+        text = typed(entry)
+        if text:
+            return text[:160]
     return None
+
+
+def prompts_before(path, most=NAME_WITHIN):
+    """How many typed user messages a Claude transcript holds, counted from its start, up to most
+    (a new session's holds none: Claude writes the file with its first message)."""
+    n = 0
+    try:
+        with open(path or "", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"user"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and typed(entry):
+                    n += 1
+                    if n >= most:
+                        break
+    except OSError:
+        pass
+    return n
 
 
 def last_reply(path):
