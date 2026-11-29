@@ -63,12 +63,21 @@ class TitleNameTest(Stubbed):
         for answer, name in [("Postgres 16 MySQL 9 SQLite 3 benchmark", "postgres-mysql-sqlite-benchmark"),
                              ("Find SSH failure chat logs", "ssh-failure-chat-logs"),
                              ("Auto-naming for Claude, Codex and agy", "auto-naming-claude-codex-agy"),
-                             ("Antigravity agy edit defects and Gemini harness", "antigravity-agy-edit-defects-gemini"),
+                             ("Antigravity agy edit defects and Gemini harness", "antigravity-agy-edit-defects"),
                              ('"OAuth token retry."', "oauth-token-retry"),
                              ("Docker's role in local dev", "docker-role-local-dev"),
                              ("COVID-19 dashboard data export pipeline", "covid-19-dashboard-data-export")]:  # COVID-19 isn't a number
             self.assertEqual(note.answer_name(answer), name, answer)
         self.assertIsNone(note.answer_name("None."))
+
+    def test_a_long_answer_is_cut_where_a_phrase_ends(self) -> None:
+        for answer, name in [("Fix flaky checkpoint resume test after data loader refactor", "flaky-checkpoint-resume-test"),
+                             ("S3 upload retry with backoff for export worker", "s3-upload-retry-backoff"),
+                             ("GitHub Actions docs deploy to Cloudflare Pages", "github-actions-docs-deploy"),
+                             ("Redis and Memcached eviction policy benchmark results",  # no head of two words or more
+                              "redis-memcached-eviction-policy-benchmark"),
+                             ("Google sign-in", "google-sign-in")]:  # not cut, so a linking word may end it
+            self.assertEqual(note.answer_name(answer), name, answer)
 
     def test_haiku_shortens_the_rest_with_the_first_message_for_context(self) -> None:
         for title in ("订单导出 CSV 乱码", "Stripe billing portal, invoices and webhook setup for teams",

@@ -514,6 +514,9 @@ TITLE_ASK = ("Shorten the title an agent gave a coding session into a name of tw
              "Answer with the name only.")  # name_words drops what else a name shouldn't hold
 TITLE_LANGUAGE = "Write the name in English, whatever the language of the title; keep code identifiers as written."
 SMALL_WORDS = {"a", "an", "and", "the", "of", "in", "on", "for", "with", "our"}  # never in a name
+LINK_WORDS = SMALL_WORDS | {"after", "before", "to", "from", "by", "via", "at", "into", "onto", "over", "under", "without",
+                            "within", "vs", "versus", "during", "while", "when", "between", "across", "per", "as", "or",
+                            "using", "through", "against", "about", "toward", "towards", "since", "until", "than"}  # a too-long name is cut before one
 VERBS = {"find", "fix", "check", "add", "investigate", "research", "review", "explain", "compare", "draw", "debug",
          "analyze", "analyse", "implement", "help"}  # a request's verb, left out at a name's start (not its -ing form: drawing skills)
 
@@ -560,10 +563,34 @@ def name_words(text, numbers=True):
     return words[1:] if len(words) > 2 and words[0] in VERBS else words
 
 
+def fitting_words(text):
+    """name_words, past NAME_WORDS words without the numbers (versions)."""
+    words = name_words(text)
+    if len(words) > NAME_WORDS:
+        words = name_words(text, numbers=False) or words
+    return words
+
+
+def cut_words(text):
+    """A name too long for NAME_WORDS words, cut where a phrase ends: the longest head before a
+    linking word (after, to, with...) that keeps two words or more; else its first NAME_WORDS words.
+    Haiku answers some long titles with seven to nine words, and a plain cut left
+    flaky-checkpoint-resume-test-after."""
+    raw = text.split()
+    best = None
+    for i, word in enumerate(raw):
+        if i and word.strip(",.;:!?\"'“”").lower() in LINK_WORDS:
+            head = fitting_words(" ".join(raw[:i]))
+            if 2 <= len(head) <= NAME_WORDS:
+                best = head
+    return best or fitting_words(text)[:NAME_WORDS]
+
+
 def answer_name(reply):
     """The model's answer as a name: its first line, without quotes, marks or a stop at the end, in
-    name_words. More than NAME_WORDS words: numbers go first (versions), then the last words; at most
-    NAME_MAX characters. None for none."""
+    name_words. More than NAME_WORDS words: numbers go first (versions), then the words after a
+    phrase's end (cut_words); at most NAME_MAX characters. A cut name doesn't end in a linking word;
+    an uncut one may (sign-in, add-on). None for none."""
     quotes = "\"'`*_“”‘’「」 "
     line = next((l for l in (reply or "").splitlines() if l.strip()), "")
     line = re.sub(r"^\s*(?:session\s+|shorter\s+)?name\s*:\s*", "", line, flags=re.I)
@@ -571,11 +598,14 @@ def answer_name(reply):
     line = line.strip().strip(quotes).rstrip(".。!！?？,，;；:").strip(quotes)
     if line.lower() == "none":
         return None
-    words = name_words(line)
-    if len(words) > NAME_WORDS:
-        words = name_words(line, numbers=False) or words
-    words = words[:NAME_WORDS]
+    words = fitting_words(line)
+    cut = len(words) > NAME_WORDS
+    if cut:
+        words = cut_words(line)
     while len(words) > 1 and len("-".join(words)) > NAME_MAX:
+        words.pop()
+        cut = True
+    while cut and len(words) > 1 and words[-1] in LINK_WORDS:
         words.pop()
     name = "-".join(words)[:NAME_MAX].strip("-")
     return name if len(name) >= 2 else None
@@ -597,8 +627,8 @@ def claude_env():
 
 def haiku(system, message, wait=60):
     """Haiku's answer to a message, through this machine's `claude`, with no settings, tools or MCP
-    servers loaded and nothing saved: about a second and a half, at most wait. None when there's no
-    claude or the call fails."""
+    servers loaded and nothing saved: about a second (a lab server's took 1.2-1.5 s), at most wait.
+    None when there's no claude or the call fails."""
     claude = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
     if not os.access(claude, os.X_OK):
         return None
@@ -637,9 +667,7 @@ def plain_title(title):
     shorten."""
     if not title or CJK.search(title):
         return None
-    words = name_words(title)
-    if len(words) > NAME_WORDS:
-        words = name_words(title, numbers=False)
+    words = fitting_words(title)
     name = "-".join(words)
     if not words or len(words) > NAME_WORDS or len(name) > NAME_MAX:
         return None
