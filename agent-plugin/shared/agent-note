@@ -508,18 +508,14 @@ def agy_made_title(cid):
 # Code's built-in sec-default mod, seated for Team and Enterprise logins, sends every classic.* event
 # past the mods a person installs, so it never ran there; settings hooks, as this one, still run.
 
-TITLE_ASK = """You name coding-agent sessions so a person can pick one out of a long list. Given the title an agent gave a session (and, for context, the session's first message), answer with a shorter name for the same work: a noun phrase of two to five English words.
-
-- Keep the specific things the title names (projects, tools, products, models, files, functions, services, errors, concepts), in the short form a person would say. When it names several, keep them rather than a word that sums them up: "Redis, Memcached and Valkey latency" is Redis Memcached Valkey latency, not Cache comparison.
-- Leave out verbs (find, fix, compare, draw, research) and nouns that only restate the request (research, analysis, investigation, implementation, explanation, review).
-- A title in another language: translate what it means, not word by word; keep identifiers as written.
-- Leave out IDs, hashes and long numbers.
-
-Answer with the name alone."""
+TITLE_ASK = ("Shorten the title an agent gave a coding session into a name of two to five English words, for picking the "
+             "session out of a list. Keep the specific names it mentions (projects, tools, models, files, errors) instead of "
+             "a word that sums them up. Translate other languages by meaning, using the first message for context. No IDs. "
+             "Answer with the name only.")  # name_words drops what else a name shouldn't hold
 TITLE_LANGUAGE = "Write the name in English, whatever the language of the title; keep code identifiers as written."
 SMALL_WORDS = {"a", "an", "and", "the", "of", "in", "on", "for", "with", "our"}  # never in a name
 VERBS = {"find", "fix", "check", "add", "investigate", "research", "review", "explain", "compare", "draw", "debug",
-         "analyze", "analyse", "implement", "help"}  # a request's verb, left out at a name's start
+         "analyze", "analyse", "implement", "help"}  # a request's verb, left out at a name's start (not its -ing form: drawing skills)
 
 NAME_ASK = """You name coding-agent sessions so a person can pick one out of a long list. Given a session's first message, answer with the session's name: what the work is about, as a noun phrase of two to five English words in sentence case (capitalize the first word, plus proper nouns, acronyms and code identifiers as written), like OAuth token retry, CSV export, Paper intro or Trainer GPU OOM.
 
@@ -550,11 +546,17 @@ def name_gist(prompt):
     return re.sub(r"</?hc\b[^>]*>", " ", text).strip()[:3000]
 
 
-def name_words(text):
-    """The words of a name, as a person writes theirs (slug): lowercase, small words left out, and a
-    request's verb at the start when two words or more stay."""
-    words = slug(" ".join(w for w in (text or "").split() if w.lower().strip(",.;:!?") not in SMALL_WORDS)).split("-")
-    words = [w for w in words if w]
+def name_words(text, numbers=True):
+    """The words of a name, as a person writes theirs (slug): lowercase, without small words or a
+    possessive 's, and without a request's verb at the start when two words or more stay;
+    numbers=False also leaves out the words that are only a number (a version: 5.5, 24.04)."""
+    kept = []
+    for word in (text or "").split():
+        bare = re.sub(r"['’]s$", "", word.strip(",.;:!?\"'“”"))
+        if bare.lower() in SMALL_WORDS or (not numbers and re.fullmatch(r"[0-9][0-9.]*", bare)):
+            continue
+        kept.append(bare)
+    words = [w for w in slug(" ".join(kept)).split("-") if w]
     return words[1:] if len(words) > 2 and words[0] in VERBS else words
 
 
@@ -571,7 +573,7 @@ def answer_name(reply):
         return None
     words = name_words(line)
     if len(words) > NAME_WORDS:
-        words = [w for w in words if not re.fullmatch(r"[0-9.]+", w)] or words
+        words = name_words(line, numbers=False) or words
     words = words[:NAME_WORDS]
     while len(words) > 1 and len("-".join(words)) > NAME_MAX:
         words.pop()
@@ -582,12 +584,14 @@ def answer_name(reply):
 def claude_env():
     """The environment for the `claude` that names sessions: without what a Claude session hands
     down (its effort and thinking budget, mods, session, and the hc terminal), which turn a
-    one-line answer from a second or two into half a minute, or put it in the wrong place. The
-    login, proxies and the rest stay."""
+    one-line answer from a second into half a minute, or put it in the wrong place, and without
+    its nonessential traffic, which held each call for half a second more (1.45 s down to 0.86 s,
+    the median of ten). The login, proxies and the rest stay."""
     keep = ("CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN",
             "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
     env = {k: v for k, v in os.environ.items() if k in keep or not k.startswith(("CLAUDE", "MAX_THINKING", "HC_"))}
     env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] = "1"
+    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"  # telemetry, update checks: about half a second a call
     return env
 
 
@@ -627,12 +631,15 @@ def short_name(prompt, wait=60):
 
 
 def plain_title(title):
-    """The name an agent's own title makes as it is (name_words): English, at most NAME_WORDS words
-    (a hyphen or a stop between letters counts as a break) and NAME_MAX characters, with no ID or
-    hash among them. None for one that Haiku has to shorten."""
+    """The name an agent's own title makes as it is (name_words; past NAME_WORDS words, without its
+    numbers): English, at most NAME_WORDS words (a hyphen or a stop between letters counts as a
+    break) and NAME_MAX characters, with no ID or hash among them. None for one that Haiku has to
+    shorten."""
     if not title or CJK.search(title):
         return None
     words = name_words(title)
+    if len(words) > NAME_WORDS:
+        words = name_words(title, numbers=False)
     name = "-".join(words)
     if not words or len(words) > NAME_WORDS or len(name) > NAME_MAX:
         return None

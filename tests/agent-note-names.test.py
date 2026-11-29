@@ -53,7 +53,9 @@ class TitleNameTest(Stubbed):
                             ("Logging Levels and Output Formats", "logging-levels-output-formats"),
                             ("Largest Planet in Our Solar System", "largest-planet-solar-system"),
                             ("Python 3.13 release notes", "python-3.13-release-notes"),
-                            ("scratchpad", "scratchpad")]:
+                            ("scratchpad", "scratchpad"),
+                            ("Postgres 16, MySQL 9 and SQLite 3 speed", "postgres-mysql-sqlite-speed"),  # numbers go first
+                            ("Ubuntu 24.04, Debian 13 and Fedora 41 boot time", "ubuntu-debian-fedora-boot-time")]:
             self.assertEqual(note.title_name(title), name, title)
         self.assertEqual(self.calls, [])
 
@@ -62,7 +64,9 @@ class TitleNameTest(Stubbed):
                              ("Find SSH failure chat logs", "ssh-failure-chat-logs"),
                              ("Auto-naming for Claude, Codex and agy", "auto-naming-claude-codex-agy"),
                              ("Antigravity agy edit defects and Gemini harness", "antigravity-agy-edit-defects-gemini"),
-                             ('"OAuth token retry."', "oauth-token-retry")]:
+                             ('"OAuth token retry."', "oauth-token-retry"),
+                             ("Docker's role in local dev", "docker-role-local-dev"),
+                             ("COVID-19 dashboard data export pipeline", "covid-19-dashboard-data-export")]:  # COVID-19 isn't a number
             self.assertEqual(note.answer_name(answer), name, answer)
         self.assertIsNone(note.answer_name("None."))
 
