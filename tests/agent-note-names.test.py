@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """agent-note's session names: a title an agent gave its session made a short hyphenated English
-name, and for Claude the hook that hands it over (`agent-note claude-name`, added by
-agent-plugin/claude/add-agent-note.py). Haiku is stubbed: haiku() is replaced, and background()
-runs its work at once."""
+name, and for Claude the hook that names a session from its first message (`agent-note
+claude-name`, added by agent-plugin/claude/add-agent-note.py). Haiku is stubbed: haiku() is
+replaced, and background() runs its work at once."""
 from __future__ import annotations
 
 import contextlib
@@ -116,43 +116,51 @@ class ClaudeNameTest(Stubbed):
         with open(self.path, "a") as f:
             f.writelines(lines)
 
-    def test_claudes_own_title_names_the_session_at_the_next_prompt(self) -> None:
-        self.write(prompt_line("导出订单的 CSV 里中文是乱码"), line({"type": "ai-title", "aiTitle": "订单导出 CSV 乱码"}))
-        self.assertEqual(self.hook(), "")  # the first prompt: nothing to hand over yet
-        self.assertEqual(note.given_name("claude", self.sid), "csv-export-garbled-text")
-        out = self.hook(prompt="还有 Excel 打开的时候")
+    def test_the_first_message_names_the_session_at_once(self) -> None:
+        out = self.hook()
         self.assertEqual(json.loads(out), {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": "csv-export-garbled-text"}})
-        self.assertEqual(self.hook(prompt="再看看", session_title="csv-export-garbled-text"), "")
-        self.assertEqual(len(self.calls), 1)
-
-    def test_a_short_english_title_needs_no_call(self) -> None:
-        self.write(line({"type": "ai-title", "aiTitle": "Webhook retry backoff"}))
-        self.hook()
-        self.assertIn("webhook-retry-backoff", self.hook(prompt="next"))
-        self.assertEqual(self.calls, [])
-
-    def test_no_title_from_claude_names_it_from_the_first_message(self) -> None:
-        self.answer = "CSV export encoding"
-        self.hook()
         ((system, message),) = self.calls
         self.assertEqual(system, note.NAME_ASK)
         self.assertIn("导出订单的 CSV 里中文是乱码", message)
-        self.assertIn("csv-export-encoding", self.hook(prompt="next"))
+        self.assertEqual(note.given_name("claude", self.sid), "csv-export-garbled-text")
+        self.write(prompt_line("导出订单的 CSV 里中文是乱码"))
+        self.assertEqual(self.hook(prompt="还有 Excel 打开的时候", session_title="csv-export-garbled-text"), "")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_a_slow_name_comes_at_the_next_prompt(self) -> None:
+        later: list = []
+        self.addCleanup(setattr, note, "background", note.background)
+        self.addCleanup(setattr, note, "NAME_NOW", note.NAME_NOW)
+        note.background, note.NAME_NOW = later.append, 0.1
+        self.assertEqual(self.hook(), "")  # the call outlasts NAME_NOW
+        later.pop()()  # and ends
+        self.write(prompt_line("导出订单的 CSV 里中文是乱码"))
+        out = self.hook(prompt="还有 Excel 打开的时候")
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["sessionTitle"], "csv-export-garbled-text")
+        self.assertEqual((len(self.calls), later), (1, []))
+
+    def test_a_first_message_with_no_task_leaves_it_to_the_next(self) -> None:
+        self.answer = None  # Haiku's "none"
+        self.assertEqual(self.hook(prompt="hey there"), "")  # through as soon as the call ends, not at NAME_NOW
+        self.write(prompt_line("hey there"))
+        self.answer = "CSV export encoding"
+        self.assertIn("csv-export-encoding", self.hook())
+        self.assertIn("导出订单的 CSV 里中文是乱码", self.calls[-1][1])
 
     def test_a_named_session_keeps_its_name(self) -> None:
-        self.write(line({"type": "ai-title", "aiTitle": "Webhook retry backoff"}))
         self.assertEqual(self.hook(session_title="paper"), "")
         self.assertIsNone(note.given_name("claude", self.sid))
+        self.assertEqual(self.calls, [])
 
     def test_only_a_persons_prompts_count(self) -> None:
-        self.write(line({"type": "ai-title", "aiTitle": "Webhook retry backoff"}))
         for source in ("sdk", "system", "loop_wakeup", "schedule_wakeup", "poll_event"):
-            self.hook(source=source)
-        self.hook(agent_id="a1")
-        self.hook(prompt=" ok ")  # no task yet: no namer
-        self.assertIsNone(note.given_name("claude", self.sid))
-        self.hook(source=None)  # a build that doesn't say yet
-        self.assertEqual(note.given_name("claude", self.sid), "webhook-retry-backoff")
+            self.assertEqual(self.hook(source=source), "")
+        self.assertEqual(self.hook(agent_id="a1"), "")
+        self.assertEqual(self.hook(prompt=" ok "), "")  # no task yet: no namer
+        self.write(prompt_line("ok"))
+        self.assertEqual(self.calls, [])
+        self.assertIn("csv-export-garbled-text", self.hook(source=None))  # a build that doesn't say yet
+        self.assertIn("导出订单的 CSV 里中文是乱码", self.calls[-1][1])  # this one, not the "ok" before
 
     def test_no_name_is_tried_again_up_to_name_within(self) -> None:
         self.answer = None
@@ -163,10 +171,9 @@ class ClaudeNameTest(Stubbed):
     def test_a_resumed_session_with_a_history_stays_unnamed(self) -> None:
         self.write(prompt_line("first task"),
                    line({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x"}]}}),
-                   prompt_line("<command-name>/model</command-name>"), prompt_line("second task"),
-                   line({"type": "ai-title", "aiTitle": "Webhook retry backoff"}))
-        self.hook()  # two prompts before this one: a namer starts
-        self.assertEqual(note.given_name("claude", self.sid), "webhook-retry-backoff")
+                   prompt_line("<command-name>/model</command-name>"), prompt_line("second task"))
+        self.assertIn("csv-export-garbled-text", self.hook())  # two prompts before this one: it's named, from the first
+        self.assertIn("first task", self.calls[-1][1])
         self.sid += "-b"
         self.write(prompt_line("third task"))
         self.assertEqual(self.hook(), "")

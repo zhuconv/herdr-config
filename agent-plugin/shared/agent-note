@@ -68,12 +68,12 @@ agy-title`, its title command (~/.gemini/antigravity-cli/settings.json "title", 
 which names its terminal after the conversation, as Claude names its own after the session.
 
 Session names: Claude, Codex and agy name a new session themselves, in the language of its first
-message ("CRDT 解释", "Raft 共识算法简介"), Codex and agy often at length. Their hooks here turn that
-title into a short English name, two to five lowercase words joined by hyphens: the title itself
-when it's English and short, else Haiku's shorter one, mostly two or three words (see "session
-names" below). Claude takes it from `agent-note claude-name`, a UserPromptSubmit hook that Claude
-waits for, whose JSON answer (hookSpecificOutput.sessionTitle) names the session at the prompt
-after the title came.
+message ("CRDT 解释", "Raft 共识算法简介"), Codex and agy often at length. Their hooks here give it a
+short English name instead, two to five lowercase words joined by hyphens, mostly two or three
+(see "session names" below). Codex's and agy's come from that title: the title itself when it's
+English and short, else Haiku's shorter one. Claude's comes from the session's first message, at
+that message: `agent-note claude-name`, a UserPromptSubmit hook that Claude waits for (about a
+second, at the first message), names it with its JSON answer (hookSpecificOutput.sessionTitle).
 `agent-note title <title> [first message]` prints the name a title would make; `agent-note name
 <message>` the name a message would get, for an agent that gives no title.
 """
@@ -495,16 +495,18 @@ def agy_made_title(cid):
 
 # ---- session names ------------------------------------------------------------------------------
 # A new Claude, Codex or agy session gets a short English name, written as a person writes theirs:
-# two to five lowercase words joined by hyphens (paper-intro-rewrite). It comes from the title the
-# agent gives the session itself, a few seconds in (Claude and Codex: during the first turn; agy:
-# after its first reply): that title as it is when it's English and short enough (plain_title),
-# else shortened, and put in English, by Haiku (TITLE_ASK), with the session's first message for
-# context. An agent that gives no title gets one from the first message (NAME_ASK). Haiku runs
-# through the `claude` on the session's machine; with none there, a title that needs it stays the
-# agent's. A name a person gave (/rename) stays. Claude takes the name as the sessionTitle its
-# UserPromptSubmit hook answers at the next prompt (claude_name); agy shows it in its terminal's
-# title (agy_title); Codex takes it with a /rename typed into its box (codex_rename). What was
-# given is kept in NAMES, by session.
+# two to five lowercase words joined by hyphens (paper-intro-rewrite). Codex's and agy's come from
+# the title the agent gives the session itself, a few seconds in (Codex: during the first turn;
+# agy: after its first reply): that title as it is when it's English and short enough
+# (plain_title), else shortened, and put in English, by Haiku (TITLE_ASK), with the session's first
+# message for context. Claude's comes from its first message (NAME_ASK), at that message: a hook
+# can name a Claude session only at a prompt, and Claude's own title comes seconds after the
+# first one. An agent that gives no title gets one from the first message too. Haiku runs through
+# the `claude` on the session's machine; with none there, a title that needs it stays the agent's.
+# A name a person gave (/rename) stays. Claude takes the name as the sessionTitle its
+# UserPromptSubmit hook answers (claude_name); agy shows it in its terminal's title (agy_title);
+# Codex takes it with a /rename typed into its box (codex_rename). What was given is kept in NAMES,
+# by session.
 # Claude's came from the short-names mod (a classic.UserPromptSubmit hook) until 2026-11-29. Claude
 # Code's built-in sec-default mod, seated for Team and Enterprise logins, sends every classic.* event
 # past the mods a person installs, so it never ran there; settings hooks, as this one, still run.
@@ -563,7 +565,8 @@ Name: gRPC REST GraphQL latency"""
 NAME_LANGUAGE = "Write the name in English, whatever the language of the message; keep code identifiers as written."
 NAME_WITHIN = 3  # prompts that may name a session; one still unnamed after them keeps its agent's name
 NAME_WORDS, NAME_MAX = 5, 48  # the longest name, in words and in characters
-TITLE_WAIT = {"claude": 120, "codex": 60, "agy": 600}  # seconds a namer waits for the agent's own title (Claude took 9-33 s)
+TITLE_WAIT = {"codex": 60, "agy": 600}  # seconds a namer waits for the agent's own title
+NAME_NOW = 2.5  # seconds a Claude session's first message waits for its name (a call: 0.9 s here, 1.2-1.5 s on a lab server)
 try:
     TITLE_WAIT = dict.fromkeys(TITLE_WAIT, float(os.environ["AGENT_NOTE_TITLE_WAIT"]))  # tests
 except (KeyError, ValueError):
@@ -776,7 +779,7 @@ def name_session(agent, sid, make, take=None):
     lock = name_file(agent, sid, ".lock")
     os.makedirs(NAMES, exist_ok=True)
     try:
-        if time.time() - os.path.getmtime(lock) < TITLE_WAIT[agent] + 720:  # the wait, a slow call, a draft in Codex's box
+        if time.time() - os.path.getmtime(lock) < TITLE_WAIT.get(agent, 0) + 720:  # the wait, a slow call, a draft in Codex's box
             return
         os.remove(lock)  # left by a namer that died
     except OSError:
@@ -805,43 +808,49 @@ def name_session(agent, sid, make, take=None):
 def claude_name(event):
     """A prompt in a Claude session, as `agent-note claude-name`: the UserPromptSubmit hook that
     Claude waits for (add-agent-note.py), whose sessionTitle Claude takes as /rename gives a name
-    (the box's frame, the terminal's title, /resume). A session with no name gets one from the title
-    Claude makes for it itself during its first turn (made_name, in a child nothing waits for), and
-    takes it at the next prompt: hooks can name a session only at a prompt (or at its start). Only a
-    person's prompts count (source "user", or none from a build that doesn't say yet; not -p runs,
-    peers' messages or wakeups), and a namer starts only within a session's first NAME_WITHIN, so a
-    resumed session with a history keeps going unnamed. Every prompt is through in a few
-    milliseconds."""
+    (the box's frame, the terminal's title, /resume). A session with no name gets one from its first
+    message, at that message: hooks can name a session only at a prompt, or at its start, before
+    there's anything to name it from. Claude's own title would come seconds later (9-33 s), so the
+    message itself is named (short_name), in a child, and the prompt waits for it up to NAME_NOW. A
+    name that takes longer is handed over at the next prompt, and a first message that held no task
+    yet (or a call that failed) leaves the naming to the next one. A session named at its first
+    message gets no title from Claude itself. Only a person's prompts count (source "user", or none
+    from a build that doesn't say yet; not -p runs, peers' messages or wakeups), and a namer starts
+    only within a session's first NAME_WITHIN, so a resumed session with a history keeps going
+    unnamed. A prompt in a named session is through in a few milliseconds."""
     sid, prompt = event.get("session_id"), event.get("prompt") or ""
     if not sid or (event.get("session_title") or "").strip() or (event.get("source") or "user") != "user" or event.get("agent_id"):
         return
     ready = name_file("claude", sid, ".ready")
+    name = take_name(ready)
+    if not name and len(re.sub(r"\s", "", name_gist(prompt))) >= 4 and not given_name("claude", sid) and tries("claude", sid) < NAME_WITHIN:
+        path = event.get("transcript_path")
+        if prompts_before(path) >= NAME_WITHIN:
+            put(name_file("claude", sid, ".tries"), str(NAME_WITHIN))  # so the next prompts don't count again
+            return
+        first = first_prompt(path) if tries("claude", sid) == 0 else None  # one that held no task: this one
+        if len(re.sub(r"\s", "", name_gist(first))) < 4:
+            first = prompt
+        before = tries("claude", sid)  # one more: the call found no name
+        background(lambda: name_session("claude", sid, lambda: short_name(first), take=lambda made: put(ready, made)))
+        end = time.time() + NAME_NOW
+        name = take_name(ready)
+        while not name and time.time() < end and tries("claude", sid) == before:
+            time.sleep(0.05)
+            name = take_name(ready)
+    if name:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": name}}), flush=True)
+
+
+def take_name(ready):
+    """A name waiting to be handed to Claude (a .ready file), taken from there; "" for none."""
     try:
         with open(ready) as f:
             name = f.read().strip()
         os.remove(ready)
     except OSError:
-        name = ""
-    if name:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": name}}), flush=True)
-        return
-    if len(re.sub(r"\s", "", name_gist(prompt))) < 4 or given_name("claude", sid) or tries("claude", sid) >= NAME_WITHIN:
-        return
-    path = event.get("transcript_path")
-    if prompts_before(path) >= NAME_WITHIN:
-        put(name_file("claude", sid, ".tries"), str(NAME_WITHIN))  # so the next prompts don't count again
-        return
-    first = first_prompt(path) or prompt
-    background(lambda: name_session("claude", sid, lambda: made_name("claude", lambda: claude_title(path), first),
-                                    take=lambda name: put(ready, name)))
-
-
-def claude_title(path):
-    """The title Claude made for a session itself, its transcript's newest ai-title, or ""."""
-    for entry in tail_entries(path):
-        if entry.get("type") == "ai-title" and str(entry.get("aiTitle") or "").strip():
-            return str(entry["aiTitle"]).strip()
-    return ""
+        return ""
+    return name
 
 
 def agy_name(cid, prompt, path=None, own=None):
