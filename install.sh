@@ -4,8 +4,9 @@
 # CLI's title command (its terminals take their conversation's name), the hc-workers and hc-find
 # skills (for Claude Code, Codex and the Antigravity CLI), Claude Code's short command names (/ren, /u, /m, /st), the
 # status lines of Claude Code, Codex and the Antigravity CLI (and Codex's theme), Yours
-# (artifact-site) and diagram-design (cathrynlavery/diagram-design) for all three, with Claude
-# Code's artifact-design skill in its Yours edition where the private submodule
+# (artifact-site) for all three, the Antigravity CLI's link to diagram-design (which
+# zhuconv/viberesearch's bootstrap installs, with the other general skills), Claude Code's
+# artifact-design skill in its Yours edition where the private submodule
 # agent-plugin/claude/builtin-skills is checked out, and the Raycast ⌘G script.
 # Safe to run again to update. Anything it replaces is copied first to
 # ~/.config/herdr-app.backup-<time>/ (paths relative to your home folder).
@@ -94,19 +95,12 @@ if [ "${1:-}" = "--remote" ]; then
   fi
   # Remove retired artifact-diagramming if an earlier run placed it there; diagram-design replaces it.
   hc exec --on "$m" -- rm -rf .agents/skills/artifact-diagramming .claude/skills/artifact-diagramming .gemini/config/skills/artifact-diagramming
-  if [ -d "$HOME/.agents/skills/diagram-design" ]; then
-    tar -C "$HOME/.agents/skills" -cf - diagram-design | hc exec --on "$m" -i -- sh -c '
-      mkdir -p "$HOME/.agents/skills" "$HOME/.claude/skills" &&
-      rm -rf "$HOME/.agents/skills/diagram-design" &&
-      tar -C "$HOME/.agents/skills" -xf - &&
-      if [ -L "$HOME/.claude/skills/diagram-design" ] || [ ! -e "$HOME/.claude/skills/diagram-design" ]; then
-        ln -sfn "../../.agents/skills/diagram-design" "$HOME/.claude/skills/diagram-design"
-      fi &&
-      if [ -d "$HOME/.gemini/antigravity-cli" ]; then
-        mkdir -p "$HOME/.gemini/config/skills" &&
-        ln -sfn "$HOME/.agents/skills/diagram-design" "$HOME/.gemini/config/skills/diagram-design"
-      fi'
-  fi
+  # diagram-design itself comes from zhuconv/viberesearch's bootstrap; the Antigravity CLI gets its link here.
+  hc exec --on "$m" -- sh -c '
+    if [ -d "$HOME/.agents/skills/diagram-design" ] && [ -d "$HOME/.gemini/antigravity-cli" ]; then
+      mkdir -p "$HOME/.gemini/config/skills" &&
+      ln -sfn "$HOME/.agents/skills/diagram-design" "$HOME/.gemini/config/skills/diagram-design"
+    fi'
   # Claude Code's artifact-design skill in its Yours edition (from the private submodule, if it is
   # checked out here): one copy in ~/.agents/skills, a link in ~/.claude/skills, as above.
   bs=agent-plugin/claude/builtin-skills/skills
@@ -127,7 +121,7 @@ if [ "${1:-}" = "--remote" ]; then
       chmod 700 "$HOME/.config/artifact-site" "$HOME/.config/artifact-site/tokens" 2>/dev/null || true
       chmod 600 "$HOME/.config/artifact-site/config.json" "$HOME/.config/artifact-site/tokens/"* 2>/dev/null || true'
   fi
-  echo "$m: agent-note, artifact-site, diagram-design (plus artifact-design where the private submodule is here), the codex function, the hc-workers and hc-find skills, the short command names and /auth are in place. Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
+  echo "$m: agent-note, artifact-site, agy's diagram-design link (plus artifact-design where the private submodule is here), the codex function, the hc-workers and hc-find skills, the short command names and /auth are in place. Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
   exit 0
 fi
 
@@ -199,7 +193,8 @@ fi
 # built-in one's place. ~/.agents/skills links to the checkout (Codex reads it there, and
 # ~/.claude/skills links to that); the Antigravity CLI's global skills are ~/.gemini/config/skills,
 # which also gets artifact-site and diagram-design. Built-in artifact-diagramming is retired in
-# favor of cathrynlavery/diagram-design (and turned off in ~/.claude/settings.json).
+# favor of cathrynlavery/diagram-design (and turned off in ~/.claude/settings.json), which
+# zhuconv/viberesearch's bootstrap installs: here it only gets its links.
 for dead in "$HOME/.agents/skills/artifact-diagramming" "$HOME/.claude/skills/artifact-diagramming" "$HOME/.gemini/config/skills/artifact-diagramming"; do
   if [ -L "$dead" ] || [ -e "$dead" ]; then rm -rf "$dead"; fi
 done
@@ -210,13 +205,6 @@ agy_skill() { # name, folder
   mkdir -p "$HOME/.gemini/config/skills"
   ln -s "$2" "$d"
 }
-if [ ! -f "$HOME/.agents/skills/diagram-design/SKILL.md" ]; then
-  npx_bin=$(PATH="${node24:+$(dirname "$node24"):}/opt/homebrew/bin:/usr/local/bin:$PATH" command -v npx 2>/dev/null || true)
-  if [ -n "$npx_bin" ]; then
-    PATH="$(dirname "$npx_bin"):/opt/homebrew/bin:/usr/local/bin:$PATH" \
-      "$npx_bin" -y skills add cathrynlavery/diagram-design -g -a codex -s diagram-design -y >/dev/null 2>&1 || true
-  fi
-fi
 if [ -d "$HOME/.agents/skills/diagram-design" ]; then
   link_skill diagram-design
   if [ -d "$HOME/.gemini/antigravity-cli" ]; then

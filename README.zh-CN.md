@@ -96,7 +96,7 @@
 - **Xcode Command Line Tools**（`clang`，用于编译两个轻量快捷键/修饰键辅助程序）
 - **Python 3** + 你在用的任意 Agent CLI：[Claude Code](https://claude.com/claude-code)、[Codex](https://github.com/openai/codex)、Antigravity (`agy`)
 - **jq**（Claude Code 和 `agy` 的状态栏要用，macOS 15 起自带）
-- *可选：* **Node.js / `npx`**（Node 24+ 供本机 `@artifact-site/cli` 使用，无 Node 环境自动走内置 Python HTTP 回退；`npx` 用于拉取 [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design)，后续可跑 `npx skills update diagram-design -g` 升级）、`cswap`（`uv tool install claude-swap`，供 `/auth` 切号用）、[Raycast](https://www.raycast.com)（供全局 `⌘G` 用）
+- *可选：* **Node.js / `npx`**（Node 24+ 供本机 `@artifact-site/cli` 使用，无 Node 环境自动走内置 Python HTTP 回退；[`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design) 由 [`zhuconv/viberesearch`](https://github.com/zhuconv/viberesearch) 的安装脚本统一安装，这里只为 `agy` 建链接）、`cswap`（`uv tool install claude-swap`，供 `/auth` 切号用）、[Raycast](https://www.raycast.com)（供全局 `⌘G` 用）
 
 ### 1. 在新 Mac 上安装
 
@@ -112,7 +112,7 @@ git clone https://github.com/zhuconv/herdr-config.git ~/herdr-config
 
 ### 2. 部署到远程服务器 / 集群（`hc`）
 
-一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`、`diagram-design`）、Claude 短命令与 `/auth` Mod，以及本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限）同步到远程机器（`diagram-design` 直接由本机打包流式同步，远端无需安装 Node/`npx`）：
+一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`，以及 `agy` 指向 `diagram-design` 的链接）、Claude 短命令与 `/auth` Mod，以及本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限）同步到远程机器（`diagram-design` 本身由 `zhuconv/viberesearch` 的安装脚本装到各台机器）：
 
 ```sh
 ./install.sh --remote <机器名>      # 机器名来自 `hc machine ls`（远端仅需 python3）
