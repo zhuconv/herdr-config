@@ -33,7 +33,7 @@
 
 | 功能 | 作用与体验 |
 |---|---|
-| **跨机器 Projects 面板** | 每个 Project 由若干「机器 · 目录」组成（子目录自动继承父目录，未归类目录进 *Unsorted*）。点击折叠项目、点目录胶囊展开对话，直接拖拽胶囊即可跨 Project 移动。 |
+| **跨机器 Projects 面板** | 每个 Project 由若干「机器 · 目录」组成（子目录自动继承父目录，未归类目录进 *Unsorted*）。点击折叠项目、点目录胶囊展开对话，直接拖拽胶囊即可跨 Project 移动。上下拖动 Project 可调整顺序：被拖的那一行浮起，其余各行让出位置。 |
 | **单项目聚焦顶部栏** | 顶部栏只展示当前 Project 在所有 Space 与机器上的标签页，按目录聚合（同目录多标签带色点与底线标记），左侧序号直接对应 `⌘1–⌘9`。 |
 | **拖拽合成分屏与拆分** | 把一个 Tab 拖到另一个上即左右分屏（按住 `⌥` 为上下分屏），拖到边缘可排序；从分屏 Tab 拖出名字、右键或点窗格右上角按钮即可拆回独立 Tab。 |
 | **在任意机器新建目录** | 点击 Project 行右侧 **+**（或右键 → *New directory…*），选机器并输入路径（支持远程目录实时 Tab 补全），自动建好远程目录、归入当前 Project 并启动 Agent。 |
@@ -47,7 +47,7 @@
 | **`⌃Tab` 上下文预览卡片** | 按最近访问顺序在所有窗格（前台 Agent、后台会话、Shell、分屏另一半）间切换，卡片实时展示最近一条 Prompt、回复结尾及 Codex 待批准动作。 |
 | **全局 `⌘G` 跳转与边框光晕** | 配合 Raycast 在任意 App 按 `⌘G` 直达最近响铃的窗格；目标窗格边框外亮起同色呼吸光晕后淡出，在多分屏里也能一眼定位。 |
 | **安静的 Agent（Bg 分组）** | 点 Agents 列表某一行上的铃铛，就把这个 Agent 放进底部的 *Bg* 分组：状态照常更新，但它完成时不响铃、不弹通知、不推送到手机，`⌘G` 也跳过它；只有它需要你时照常响铃，并移到 *Needs you*。 |
-| **Pinned 拖动排序** | 在 Agents 列表里把一个置顶的 Agent 拖到另一个上，就能调整 *Pinned* 的顺序；此后不论状态怎么变，顺序都不动，所有 Herdr 客户端看到的一样，新置顶的排在最后。 |
+| **Pinned 拖动排序** | 在 Agents 列表里上下拖动置顶的 Agent，就能调整 *Pinned* 的顺序，手感和拖动 Project 一样；此后不论状态怎么变，顺序都不动，所有 Herdr 客户端看到的一样，新置顶的排在最后。 |
 | **退出后原位接回（`⌘⇧T`）** | 独占窗格的 Agent 退出（`Ctrl+C`、`/exit`、崩溃）时自动收起窗格；按 `⌘⇧T` 直接在原位置接回对话（`claude --resume`、`agy --conversation`），若已在别处运行则直接跳转不重开。 |
 | **一键 Fork（含 Slurm 节点）** | 鼠标悬停 Claude 窗格头点 **Fork**（`--resume <id> --fork-session`）即可在旁侧分出 `<名字> (fork)` 副本——`claude attach` 后台会话及 Slurm 计算节点上的会话同样支持（副本自动开在同一计算节点上）。 |
 | **后台会话感知与静默压缩** | `claude attach` 会话在 Mac 和服务器上均同步显示 *工作中 / 需要你 / 已完成* 并支持 `⌘G`；空闲自动压缩与 `/compact` 自动清掉瞬态标记，绝不误报“已完成”通知。 |
@@ -161,7 +161,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `herdr-app/keys.json`、`settings.json`、`programs.json`、`themes/` | 快捷键、字体/缩放/主题（开启 `option_as_alt: "on"` 避免中文输入法拦截 `⌥1–⌥9`）及 Codex 等自定义图标。 |
 | `herdr-app/fonts/` | `settings.json` 指定的终端字体 Hack 3.003（MIT 与 Bitstream Vera 许可，见 `Hack-LICENSE.md`）。macOS 和 Herdr 都不自带它；缺了它，Herdr 会改用自带的 JetBrains Mono。 |
 | `herdr-app/layouts/my-main.json` | 主布局 *my-main*：灰蓝焦点框、精简侧边栏（`my-chrome` → `my-projects` → `my-agents`）、自定义窗格头与右键菜单。 |
-| `herdr-app/mods/my-projects/` | 跨机器 Projects 面板、`optwatch.c`（`⌥` 键编号提示辅助程序）及 `title.js`（ActivityWatch 窗口标题同步）。 |
+| `herdr-app/mods/my-projects/` | 跨机器 Projects 面板、`optwatch.c`（`⌥` 键编号提示辅助程序）、`title.js`（ActivityWatch 窗口标题同步）及 `sortable.js`（拖动排序，*Pinned* 共用）。 |
 | `herdr-app/mods/my-tabs/` | 单项目标签栏、无闪烁合并分屏（`layoutdoc.js`）、Tab 改名同步会话名（`rename.js`）、关闭恢复与退出重连（`reopen.js`）、关闭 Manager 确认（`ask.js`、`workers.js`）、`⌘G` 定位计算（`waiting.js`、`glow.js`）、后台任务监听（`jobs.js`）及升级自检（`updatecheck.js`）。 |
 | `herdr-app/mods/my-agents/`、`my-peek/` | Agents 列表（`agent · space`、Worker 树状挂载、机器标识、悬停 *Keep as tab*、安静的 *Bg* 分组、可拖动排序的 *Pinned*）及支持跨机器的 Worker Peek 顶栏。 |
 | `herdr-app/mods/my-pane/`、`my-menu/` | 悬停显示 **Fork**（支持本机与 Slurm 计算节点）和 **Move to new tab** 的窗格头，以及分屏/Worker 右键菜单。 |

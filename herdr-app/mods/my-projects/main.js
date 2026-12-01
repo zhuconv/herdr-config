@@ -9,8 +9,9 @@
 // one of its conversations. Drag a pill among its group's pills to reorder them, or onto
 // another group to move its directory there; right-click it to move it (into a project, a new
 // one, or back to Unsorted). Right-click a project for New directory… too, or to rename it,
-// change its icon or delete it (its directories go back to Unsorted); drag a project's row to
-// reorder the projects. On Vista (a login node, where Claude can't run) the pill's + and New
+// change its icon or delete it (its directories go back to Unsorted); drag a project's row up or
+// down to reorder the projects (it lifts and the others make room: sortable.js, which the Agents
+// list's Pinned group uses too). On Vista (a login node, where Claude can't run) the pill's + and New
 // directory… open a terminal instead. Shells aren't listed here; a tab with no agent shows on
 // the tab bar.
 //
@@ -24,8 +25,9 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { agents, panes, terminals, spaces, focused, run, theme, settings, shared, setShared, openOverlay, closeOverlay, props, layout, home, appHome, readTextFile, nextCommand, exec, hc, window, setWindowTitle, checking, knownAgents } from "herdr";
-import { COLORS, COLOR_NAMES, GLYPHS, assignIcon, withIcons, group, ownerOf, moveDir, addDir, agentsRunOn, splitTyped, matchDirs, completeWith, focusedPill, addProject, deleteProject, renameProject, renameIn, moveTo, place, withGroup, urgent, duration, nameOf, shortPath, splitDir, dirKey, baseName, isHome, tabsOf, tabProject, tabGroups, landing, withDirColors, agentKeys, runsAgent, noteStatus, starters, filedPane, LOCAL_KEY } from "./model.js";
+import { COLORS, COLOR_NAMES, GLYPHS, assignIcon, withIcons, group, ownerOf, moveDir, addDir, agentsRunOn, splitTyped, matchDirs, completeWith, focusedPill, addProject, deleteProject, renameProject, renameIn, place, withGroup, urgent, duration, nameOf, shortPath, splitDir, dirKey, baseName, isHome, tabsOf, tabProject, tabGroups, landing, withDirColors, agentKeys, runsAgent, noteStatus, starters, filedPane, LOCAL_KEY } from "./model.js";
 import { windowTitle } from "./title.js";
+import { Sortable, MOTION, liftColors } from "./sortable.js";
 
 const MOD = "my-projects";
 const STATE = `${MOD}.state`;
@@ -324,9 +326,11 @@ export default class Projects extends View {
         if (name && shared(LOCAL_KEY) !== name) setShared(LOCAL_KEY, name);
       } catch {}
     });
-    // A drag: a project's row (to reorder) or a directory's pill (into another group). It
-    // starts on the press and counts once the pointer has gone 4 px, so a click stays a click.
-    this.drag = null; // { kind: "project", name } or { kind: "dir", key, from, grab, look }; x, y, moved, at
+    // A project's row dragged up or down to reorder the projects (sortable.js).
+    this.rowSort = new Sortable("proj");
+    // A directory's pill dragged among its group's pills or into another group. It starts on the
+    // press and counts once the pointer has gone 4 px, so a click stays a click.
+    this.drag = null; // { kind: "dir", key, from, grab, look }; x, y, moved, at
     this.over = null; // the group under the pointer while dragging: a project's name, or UNSORTED
     this.overPill = null; // the pill under it, and which half: { key, after }
     this.hit = null; // the group and pill the pointer event now going up the tree passed through
@@ -433,12 +437,10 @@ export default class Projects extends View {
     return { at: h.key, after: h.after };
   }
 
-  // The group the drag would land in: another project, for a project's row; for a pill,
-  // another group, or its own at a new place.
+  // The group a dragged pill would land in: another group, or its own at a new place.
   target() {
     const d = this.drag, o = this.over;
     if (!d?.moved || o === null) return null;
-    if (d.kind === "project") return o !== d.name && o !== UNSORTED ? o : null;
     return o !== d.from || this.slot() ? o : null;
   }
 
@@ -455,14 +457,13 @@ export default class Projects extends View {
     this.hitPill = null;
     if (!d) return;
     if (!d.moved && Math.abs(e.position.x - d.x) + Math.abs(e.position.y - d.y) < 4) return;
-    const was = d.moved ? this.target() : undefined;
     d.moved = true;
     this.over = hit;
     // The pill's box, from window pixels to the panel's own (both screen pixels).
     const ox = e.position.x - e.local_position.x, oy = e.position.y - e.local_position.y, b = hitPill?.box;
     this.overPill = hitPill && { key: hitPill.key, after: hitPill.after, rect: b ? { x: b.x - ox, y: b.y - oy, w: b.width, h: b.height } : null };
-    if (d.kind === "dir") { d.at = e.local_position; cx.notify(); } // the pill goes with the pointer
-    else if (this.target() !== was) cx.notify();
+    d.at = e.local_position; // the pill goes with the pointer
+    cx.notify();
   }
 
   // The release: the drag lands where target() and slot() say, or nowhere.
@@ -472,8 +473,7 @@ export default class Projects extends View {
     this.over = null;
     this.overPill = null;
     if (!d) return;
-    if (to !== null && d.kind === "project") setShared(ORDER, moveTo(this.names, d.name, to));
-    else if (to !== null) {
+    if (to !== null) {
       moveDirTo(d.key, to === UNSORTED ? null : to, slot);
       // An open pill stays open where it lands.
       if (to !== d.from && this.open[d.from] === d.key) { this.open[d.from] = null; this.open[to] = d.key; this.save(); }
@@ -586,26 +586,31 @@ export default class Projects extends View {
 
   // A group's row: icon, name, (folded: its loudest state), and a project's + (New directory…).
   // A click folds or unfolds it (the user's choice, 2026-11-12; ⌥1–⌥9 switch projects). A press
-  // on a project's row starts a drag (see project()).
+  // on a project's row starts a drag (sortable.js); h.lifted: the copy the drag carries, a step
+  // lighter, with an edge and a shadow, and nothing in it to click.
   head(t, h) {
+    const lifted = Boolean(h.lifted), still = this.rowSort.moving();
     const logo = div().id(`icon-${h.id}`).size(24).flex_none().rounded(6).flex().items_center().justify_center().child(h.tile)
-      .when(Boolean(h.iconClick), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Change icon")
+      .when(Boolean(h.iconClick) && !lifted, (el) => el.cursor_pointer().when(!still, (el) => el.hover((s) => s.bg(t.hover))).tooltip("Change icon")
         // Pressing the icon starts no drag.
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); h.iconClick(); }));
-    const add = h.add ? div().id(`add-${h.id}`).size(20).flex_none().rounded(5).flex().items_center().justify_center()
-      .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.selected).text_color(t.foreground)).tooltip("New directory…")
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); h.add(); })
+    const add = h.add ? div().id(`add-${h.id}`).size(20).flex_none().rounded(5).flex().items_center().justify_center().text_color(t.dim)
+      .when(!lifted, (el) => el.cursor_pointer().when(!still, (el) => el.hover((s) => s.bg(t.selected).text_color(t.foreground))).tooltip("New directory…")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); h.add(); }))
       .child(svg(chrome("plus")).size(12)) : null;
+    const lc = lifted ? liftColors(t) : null;
     return h_flex().id(`head-${h.id}`).h(30).flex_none().pl(5).pr(4).gap(6).items_center().rounded(8)
-      .when(h.current, (el) => el.bg(t.hover))
-      .cursor_pointer().hover((s) => s.bg(t.hover))
-      .when(Boolean(h.drag), (el) => el.on_mouse_down("left", (e) => this.press({ kind: "project", name: h.drag }, e)))
-      // A release that ends a drag isn't a click.
-      .on_click((_e, cx) => { if (this.drag?.moved) return; h.toggle(); this.save(); cx.notify(); })
-      // A row with its own menu keeps the right-click from the list's blank-area menu.
-      .when(Boolean(h.menu), (el) => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); h.menu(); }))
+      .when(lifted, (el) => el.bg(lc.bg).border_1().border_color(lc.edge).shadow_lg())
+      .when(!lifted, (el) => el
+        .when(h.current, (el) => el.bg(t.hover))
+        .cursor_pointer().when(!still, (el) => el.hover((s) => s.bg(t.hover)))
+        .when(Boolean(h.drag), (el) => el.on_mouse_down("left", (e, cx) => this.rowSort.press(h.drag, this.names, e, cx)))
+        // A release that ends a drag isn't a click.
+        .on_click((_e, cx) => { if (this.rowSort.swallow() || this.drag?.moved) return; h.toggle(); this.save(); cx.notify(); })
+        // A row with its own menu keeps the right-click from the list's blank-area menu.
+        .when(Boolean(h.menu), (el) => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); h.menu(); })))
       .child(logo)
       .child(div().flex_1().min_w(0).truncate().font_medium().text_color(h.dim ? t.muted : t.foreground).child(h.name))
       .when(h.closed && Boolean(h.status), (el) => el.child(mark(t, h.status)))
@@ -619,7 +624,7 @@ export default class Projects extends View {
     return h_flex().id(id).h(22).flex_none().pl(7).pr(8).gap(5).items_center().rounded(11)
       .border_1().border_color(o.here ? ring : t.input).when(o.open, (el) => el.bg(t.selected))
       .when(o.lifted, (el) => el.opacity(0.35))
-      .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(o.tooltip)
+      .cursor_pointer().when(!this.rowSort.moving(), (el) => el.hover((s) => s.bg(t.hover))).tooltip(o.tooltip)
       .on_mouse_down("left", (e) => this.press({ kind: "dir", key: o.key, from: o.group, grab: e.local_position ?? { x: 12, y: 11 },
         look: { machine: o.machine, label: o.label, detail: o.detail } }, e))
       .on_mouse_move((e) => {
@@ -680,7 +685,7 @@ export default class Projects extends View {
     const quiet = (c.status === "idle" || c.status == null) && !c.focused;
     const pic = programIcon(c.program, 14, t.foreground);
     return h_flex().id(`conv-${c.address}`).h(26).flex_none().ml(27).px(8).gap(7).items_center().rounded(7)
-      .when(c.focused, (el) => el.bg(t.selected)).when(!c.focused, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(c.focused, (el) => el.bg(t.selected)).when(!c.focused && !this.rowSort.moving(), (el) => el.hover((s) => s.bg(t.hover)))
       .cursor_pointer()
       .on_click(() => run("pane.focus", { pane: c.pane }))
       // Right-click: the menu of the directory it runs in (projects hold directories).
@@ -694,35 +699,41 @@ export default class Projects extends View {
       .child(h_flex().w(14).flex_none().justify_center().child(mark(t, c.status) ?? div()));
   }
 
-  // A project (or Unsorted): its row, its pills, and the open pill's path and conversations.
-  // The whole group is where a drag lands. A dragged project goes next to it (the line:
-  // above it when coming from below, under it from above); a pill goes into it (the box).
-  project(t, p, ring, now) {
-    const closed = this.closed.has(p.key);
+  // A project's (or Unsorted's) row. lifted: the copy a project's drag carries, drawn folded.
+  projectHead(t, p, lifted = false) {
+    const closed = lifted || this.closed.has(p.key);
     const num = this.number(p.icon ? this.names.indexOf(p.name) : this.names.length);
-    const head = this.head(t, {
-      id: hash(p.key), name: p.label ?? p.name, closed, dim: !p.convs.length,
+    return this.head(t, {
+      id: hash(p.key), name: p.label ?? p.name, closed, dim: !p.convs.length, lifted,
       tile: num ? (p.icon ? numTile(num, p.icon.color + "33", p.icon.color) : numTile(num, t.selected, t.foreground))
         : p.icon ? tile(p.icon) : plainTile(t, icon("inbox")),
       status: loud(urgent(p.convs.map((c) => c.status))),
       toggle: () => (closed ? this.closed.delete(p.key) : this.closed.add(p.key)),
       add: p.icon ? () => openNewDir(p.name) : null,
-      current: this.shownProject !== undefined && this.shownProject === (p.icon ? p.name : null),
+      current: !lifted && this.shownProject !== undefined && this.shownProject === (p.icon ? p.name : null),
       iconClick: p.icon ? () => openIcon(p.name) : null,
       menu: p.icon ? () => openProject(p.name) : null,
       drag: p.icon ? p.name : null, // Unsorted: always last, not dragged
     });
+  }
+
+  // A project (or Unsorted): its row, its pills, and the open pill's path and conversations.
+  // A pill dragged onto the group goes into it (the box). A project's row drags the whole group
+  // up or down (sortable.js), which reads each group's height here; h: a height the drag gives
+  // it for a moment (window px), as its contents open again where it landed.
+  project(t, p, ring, now, h = null) {
+    const closed = this.closed.has(p.key);
+    const head = this.projectHead(t, p);
     const d = this.drag, to = this.target();
-    const from = d?.kind === "project" ? this.names.indexOf(d.name) : -1, at = this.names.indexOf(p.name);
-    const line = d?.kind === "project" && to === p.key, box = d?.kind === "dir" && to === p.key && to !== d.from;
+    const box = d?.kind === "dir" && to === p.key && to !== d.from;
+    const z = Number(settings()?.zoom) || 1;
     return v_flex().id(`group-${hash(p.key)}`).relative().flex_none().rounded(8)
       .on_mouse_move(() => { this.hit = p.key; })
-      .when(d?.kind === "project" && d.name === p.name && to !== null, (el) => el.opacity(0.5))
+      .when(Boolean(p.icon), (el) => el.on_size_change((size) => this.rowSort.size(p.name, size.height)))
+      .when(h != null, (el) => el.h(h / z).overflow_hidden().transition("height", MOTION))
       .when(box, (el) => el.bg(faint(ring, "1f", t.selected)))
       .children(this.rows(t, p, head, closed, ring, now))
-      .when(box, (el) => el.child(div().absolute().left(0).right(0).top(0).bottom(0).rounded(8).border_1().border_color(ring)))
-      .when(line, (el) => el.child(div().absolute().left(0).right(0).h(2).rounded(1).bg(ring)
-        .when(from < at, (l) => l.bottom(0)).when(from > at, (l) => l.top(0))));
+      .when(box, (el) => el.child(div().absolute().left(0).right(0).top(0).bottom(0).rounded(8).border_1().border_color(ring)));
   }
 
   rows(t, p, head, closed, ring, now) {
@@ -801,16 +812,31 @@ export default class Projects extends View {
       ...(unsorted ? [[UNSORTED, unsorted.pills.map((pl) => pl.key)]] : [])]);
     this.followFocus(projects, unsorted);
     if (narrow()) return this.rail(t, projects, unsorted);
-    const ring = ringColor(t);
+    const ring = ringColor(t), z = Number(settings()?.zoom) || 1;
+    // The projects as sortable.js lays them out: while one's row is dragged, gaps between the
+    // others open and close where it would land (window px: the zoom scales a mod's sizes).
+    const byName = new Map(projects.map((p) => [p.name, { ...p, key: p.name, icon: iconOf(p.name) }]));
     const rows = [
-      ...projects.map((p) => this.project(t, { ...p, key: p.name, icon: iconOf(p.name) }, ring, now)),
+      ...this.rowSort.items(this.names).map((it) => (it.gap ? div().id(it.gap).flex_none().h(it.h / z).transition("height", MOTION)
+        : this.project(t, byName.get(it.key), ring, now, it.h))),
       ...(unsorted ? [this.project(t, { ...unsorted, key: UNSORTED, name: UNSORTED, label: "Unsorted" }, ring, now)] : []),
       ...(!projects.length && !unsorted ? [div().px(8).py(6).text_size(12).text_color(t.dim).child("No conversations yet.")] : []),
     ];
+    // The row a project's drag carries, under the pointer; let go, it glides into its gap. The
+    // list sits 8 px in from both sides.
+    const lift = this.rowSort.lifted(), liftP = lift ? byName.get(lift.key) : null;
+    const lifted = liftP ? div().id(lift.id).absolute().left(8).right(8).top(lift.top / z)
+      .when(lift.glide, (el) => el.transition("top", MOTION))
+      .child(this.projectHead(t, liftP, true)) : null;
     const ghost = this.ghost(t, ring), slotLine = this.slotLine(ring);
     return v_flex().id("projects-panel").relative().overflow_hidden().size_full().min_h(0).bg(t.chrome).text_size(13)
-      // Drags. Each group notes that the pointer is over it (this.hit) before this hears the
-      // move; a release anywhere but on a group it can land in changes nothing.
+      // A project's row, pressed or dragged: the whole window's pointer moves and the release,
+      // wherever they happen (sortable.js).
+      .when(this.rowSort.active(), (el) => el
+        .on_window_mouse_move((e, cx) => this.rowSort.move(e, cx))
+        .on_window_mouse_up("left", (_e, cx) => this.rowSort.up(cx, (order) => setShared(ORDER, order))))
+      // A pill's drag. Each group notes that the pointer is over it (this.hit) before this hears
+      // the move; a release anywhere but on a group it can land in changes nothing.
       .on_mouse_move((e, cx) => this.dragMove(e, cx))
       .on_mouse_up("left", (_e, cx) => this.drop(cx))
       // Let go outside the panel: forgotten as the pointer leaves, or at the next press.
@@ -825,6 +851,7 @@ export default class Projects extends View {
         // Rows with menus of their own stop their right-clicks; what reaches here is blank space.
         .on_mouse_down("right", () => openBlank())
         .children(rows))
+      .when(Boolean(lifted), (el) => el.child(lifted))
       .when(Boolean(ghost), (el) => el.child(ghost))
       .when(Boolean(slotLine), (el) => el.child(slotLine));
   }

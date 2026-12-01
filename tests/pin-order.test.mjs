@@ -25,25 +25,19 @@ test('placed pins come first, by place; the rest after them, as they came', () =
   assert.deepEqual(byPlace([], () => 1), []);
 });
 
-test('dropped from below onto a pin, it goes before it; from above, after it', () => {
+test('a new order gives each pin its place, 1 up, writing only the ones that change', () => {
   const at = { a: 1, b: 2, c: 3 };
   const current = (x) => at[x] ?? Infinity;
-  assert.deepEqual(newPlaces(['a', 'b', 'c'], 'c', 'a', current), [['c', 1], ['a', 2], ['b', 3]]);
-  assert.deepEqual(newPlaces(['a', 'b', 'c'], 'a', 'c', current), [['b', 1], ['c', 2], ['a', 3]]);
+  assert.deepEqual(newPlaces(['c', 'a', 'b'], current), [['c', 1], ['a', 2], ['b', 3]]);
   // Neighbours swap; the third keeps its label.
-  assert.deepEqual(newPlaces(['a', 'b', 'c'], 'b', 'a', current), [['b', 1], ['a', 2]]);
+  assert.deepEqual(newPlaces(['b', 'a', 'c'], current), [['b', 1], ['a', 2]]);
+  // The same order writes nothing.
+  assert.deepEqual(newPlaces(['a', 'b', 'c'], current), []);
 });
 
-test('the first drag gives every pin a place; only changed ones are written after', () => {
-  const none = () => Infinity;
-  assert.deepEqual(newPlaces(['a', 'b'], 'b', 'a', none), [['b', 1], ['a', 2]]);
-  // A pin added since (no place) sits at the bottom; dragging it up places it and moves the rest down.
+test('the first drag gives every pin a place; a pin with none gets one when it moves', () => {
+  assert.deepEqual(newPlaces(['b', 'a'], () => Infinity), [['b', 1], ['a', 2]]);
+  // A pin added since (no place) sits at the bottom; dragged up, it's placed and the rest move down.
   const at = { a: 1, b: 2 };
-  assert.deepEqual(newPlaces(['a', 'b', 'n'], 'n', 'b', (x) => at[x] ?? Infinity), [['n', 2], ['b', 3]]);
-});
-
-test('a drop onto itself, or onto something not pinned, changes nothing', () => {
-  const current = (x) => ({ a: 1, b: 2 })[x];
-  assert.deepEqual(newPlaces(['a', 'b'], 'a', 'a', current), []);
-  assert.deepEqual(newPlaces(['a', 'b'], 'a', 'z', current), []);
+  assert.deepEqual(newPlaces(['a', 'n', 'b'], (x) => at[x] ?? Infinity), [['n', 2], ['b', 3]]);
 });

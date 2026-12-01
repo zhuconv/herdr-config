@@ -4,14 +4,16 @@
 // only when it needs you, and (by priority) waits in Needs you then. Its finishing makes no sound
 // or toast (mods/my-toast), ⌘G passes it by (mods/my-tabs waiting.js), and the phone stays quiet
 // (mobile/hub/push.js): all of them read its terminal's label (projects.js BG).
-// my-agents: drag a pinned agent onto another to reorder Pinned; the order holds still after
-// that, whatever their states (pins.js).
+// my-agents: drag a pinned agent up or down to reorder Pinned: its row lifts and follows the
+// pointer, and the others slide apart where it would land (sortable.js, shared with the Projects
+// panel's project rows). The order holds still after that, whatever their states (pins.js).
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, hc } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, hc, settings } from "herdr";
 import { agentKeys, withBackground, sessionTitle, projectOf, starters, filedPane, LOCAL_KEY, BG, inBg } from "./projects.js";
 import { PIN_ORDER, placeOf, byPlace, newPlaces } from "./pins.js";
+import { Sortable, MOTION, liftColors } from "./sortable.js";
 
 // my-agents: background sessions too (`claude attach` to one), which Herdr's agents() leaves
 // out: projects.js withBackground (a copy of mods/my-projects/model.js).
@@ -30,13 +32,6 @@ function find(node, id) {
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
-
-// The focused pane's border color, which the Projects panel (mods/my-projects) draws its drag
-// lines in too.
-function ringColor(t) {
-  const c = find(layout(), "main")?.content?.pane?.focus?.color;
-  return (c && (t[c] ?? c)) || t.ring || t.accent;
-}
 
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
 function toggleSidebar() {
@@ -106,12 +101,8 @@ export default class Agents extends View {
     this.migratingPins = new Set();
     // Bg moves asked for (address -> in Bg), shown until the core echoes the label.
     this.bgWant = new Map();
-    // A pinned agent dragged in Pinned ({ address, x, y, moved }): it counts once the pointer
-    // has gone 4 px, so a click stays a click. over: the pinned agent under the pointer; hit:
-    // the one the pointer event now going up the tree passed through.
-    this.drag = null;
-    this.over = null;
-    this.hit = null;
+    // A pinned agent being dragged to a new place in Pinned (sortable.js).
+    this.pinSort = new Sortable("pin");
     // Places a drop just gave (address -> place; null: none), shown until the labels come back.
     this.pinWant = new Map();
     this.pinView = []; // Pinned as drawn: addresses, in order
@@ -133,48 +124,6 @@ export default class Agents extends View {
         }
       });
     }
-  }
-
-  // ---- dragging in Pinned (as the Projects panel drags its project rows)
-
-  press(address, e) {
-    this.drag = { address, x: e.position.x, y: e.position.y, moved: false };
-    this.over = null;
-  }
-
-  // The pointer moved over the list. The pinned agent it passed through on the way said which.
-  dragMove(e, cx) {
-    const hit = this.hit, d = this.drag;
-    this.hit = null;
-    if (!d) return;
-    if (!d.moved && Math.abs(e.position.x - d.x) + Math.abs(e.position.y - d.y) < 4) return;
-    const was = d.moved ? this.target() : undefined;
-    d.moved = true;
-    this.over = hit;
-    if (this.target() !== was) cx.notify();
-  }
-
-  // The pinned agent whose place the dragged one would take.
-  target() {
-    const d = this.drag, o = this.over;
-    return d?.moved && o && o !== d.address && this.pinView.includes(o) ? o : null;
-  }
-
-  // The release: the dragged agent takes the place of the one it's over, or nothing changes.
-  drop(cx) {
-    const d = this.drag, to = this.target();
-    this.drag = null;
-    this.over = null;
-    if (!d) return;
-    if (to) this.setPlaces(newPlaces(this.pinView, d.address, to, (a) => this.places.get(a) ?? Infinity), cx);
-    cx.notify();
-  }
-
-  cancel(cx) {
-    if (!this.drag) return;
-    this.drag = null;
-    this.over = null;
-    cx.notify();
   }
 
   // In the Bg group: its terminal's label (projects.js BG), or the move just asked for.
@@ -427,13 +376,14 @@ export default class Agents extends View {
       return [r, ...subs.map((s) => this.subRow(t, s, peeked ?? shown, byPriority, inPane))];
     };
 
-    // The fold chevron; folded, the count too, colored by the most urgent one.
-    const fold = (a, subs) => {
+    // The fold chevron; folded, the count too, colored by the most urgent one. shut: drawn
+    // folded whatever it is (a lifted row travels without its workers).
+    const fold = (a, subs, shut = false) => {
       const sts = subs.map((s) => kidStatus(s.t, this.listed));
       const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
-      const open = !this.folded.has(a.address);
+      const open = !shut && !this.folded.has(a.address);
       return div()
-        .id(`fold-${a.address}`)
+        .id(`fold-${a.address}${shut ? "-lifted" : ""}`)
         .h(18)
         .px(3)
         .gap(3)
@@ -474,7 +424,8 @@ export default class Agents extends View {
     }));
     const label = (a) => labels.get(a.address);
     // While a pinned agent is dragged, rows don't light up or show their buttons under the pointer.
-    const dragging = Boolean(this.drag?.moved);
+    const dragging = this.pinSort.moving();
+    const lc = liftColors(t);
     const detail = new Map(list.map(a => [a.address, /^\d+$/.test(label(a)) ? null : label(a)]));
     const seen = {};
     for (const a of list) { const k = `${a.space_name}\u0000${detail.get(a.address) ?? ""}`; seen[k] = (seen[k] ?? 0) + 1; }
@@ -482,7 +433,9 @@ export default class Agents extends View {
       if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
     }
 
-    const row = (a, i, subs = []) => {
+    // lifted: the copy a drag carries under the pointer (sortable.js): a step lighter, with an
+    // edge and a shadow, and nothing in it to click.
+    const row = (a, i, subs = [], lifted = false) => {
       const pic = icon(a.program, 16, t.foreground);
       const more = detail.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
@@ -550,27 +503,29 @@ export default class Agents extends View {
       const name = more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       const project = projectBy.get(a.address);
       return h_flex()
-        .id(`ag-${a.address}`)
+        .id(`${lifted ? "lifted" : "ag"}-${a.address}`)
         .px(8)
         .h(30)
         .flex_none()
         .rounded(8)
         .items_center()
         .gap(9)
-        .when(picked ? a.address === picked : a.focused, (el) => el.bg(t.selected))
+        .when(lifted, (el) => el.bg(lc.bg).border_1().border_color(lc.edge).shadow_lg())
+        .when(!lifted && (picked ? a.address === picked : a.focused), (el) => el.bg(t.selected))
         .cursor_pointer()
-        .when(!dragging, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_hover((on, cx) => {
-          if (on) this.hovered = a.address;
-          else if (this.hovered === a.address) this.hovered = null;
-          cx.notify();
-        })
-        // my-agents: a pinned row is dragged from a press on it (see pinBlock).
-        .when(isPinned, (el) => el.on_mouse_down("left", (e) => this.press(a.address, e)))
-        // A release that ends a drag isn't a click.
-        .on_click(() => { if (!this.drag?.moved) run("pane.focus", { pane: a.pane }); })
-        .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
-          .when(subs.length > 0, el => el.on_click((_e, cx) => {
+        .when(!lifted, (el) => el
+          .when(!dragging, (el) => el.hover((s) => s.bg(t.hover)))
+          .on_hover((on, cx) => {
+            if (on) this.hovered = a.address;
+            else if (this.hovered === a.address) this.hovered = null;
+            cx.notify();
+          })
+          // my-agents: a pinned row is dragged from a press on it (sortable.js).
+          .when(isPinned, (el) => el.on_mouse_down("left", (e, cx) => this.pinSort.press(a.address, this.pinView, e, cx)))
+          // A release that ends a drag isn't a click.
+          .on_click(() => { if (!this.pinSort.swallow()) run("pane.focus", { pane: a.pane }); }))
+        .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}${lifted ? "-lifted" : ""}`)
+          .when(subs.length > 0 && !lifted, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
             cx.notify();
@@ -579,7 +534,7 @@ export default class Agents extends View {
           .child(div().min_w(0).max_w(project ? 140 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
           .when(Boolean(project), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${project}`))))
         .when(Boolean(machine), el => el.child(div().flex_none().text_size(10).text_color(t.dim).child(machine)))
-        .when(subs.length > 0, el => el.child(fold(a, subs)))
+        .when(subs.length > 0, el => el.child(fold(a, subs, lifted)))
         .when(this.hovered === a.address && !dragging, el => el.child(h_flex().flex_none().gap(2).items_center().child(bell).child(pin)))
         .when((this.hovered !== a.address || dragging) && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
         .child(this.status(t, a, byPriority && !isPinned));
@@ -623,30 +578,48 @@ export default class Agents extends View {
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
     };
-    // my-agents: a pinned agent and its workers, in one box: where a drag lands. The dragged one
-    // fades while it has somewhere to go, and a line says where: under the agent it's over when
-    // coming from above, over it from below (as in the Projects panel).
-    const ring = ringColor(t), to = this.target(), from = this.pinView.indexOf(this.drag?.address);
-    const pinBlock = (a, i) => {
-      const at = this.pinView.indexOf(a.address);
-      return v_flex().id(`pin-block-${a.address}`).relative().flex_none()
-        .on_mouse_move(() => { if (this.drag) this.hit = a.address; })
-        .when(this.drag?.address === a.address && to !== null, (el) => el.opacity(0.5))
-        .children(withKids(a, i))
-        .when(to === a.address, (el) => el.child(div().absolute().left(0).right(0).h(2).rounded(1).bg(ring)
-          .when(from < at, (l) => l.bottom(0)).when(from > at, (l) => l.top(0))));
+    // my-agents: Pinned as sortable.js lays it out: each pinned agent and its workers in one box
+    // (its height is what a drag goes by), and while one is dragged, gaps between the others
+    // that open and close. Sizes there are window px: the zoom scales a mod's.
+    const z = Number(settings()?.zoom) || 1;
+    const byAddr = new Map(pinned.map((a) => [a.address, a]));
+    const pinBlock = (it, i) => {
+      if (it.gap) return div().id(it.gap).flex_none().h(it.h / z).transition("height", MOTION);
+      const a = byAddr.get(it.key);
+      return v_flex().id(`pin-block-${a.address}`).flex_none()
+        .on_size_change((size) => this.pinSort.size(a.address, size.height))
+        .when(it.h != null, (el) => el.h(it.h / z).overflow_hidden().transition("height", MOTION))
+        .children(withKids(a, i));
     };
     const rows = collapsed
       ? list.flatMap(withKids)
-      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.id === "pinned" ? g.members.map(pinBlock) : g.members.flatMap(withKids))]);
+      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.id === "pinned" ? this.pinSort.items(this.pinView).map(pinBlock) : g.members.flatMap(withKids))]);
+    // The row a drag carries, under the pointer; let go, it glides into its gap. The list sits
+    // 8 px in from both sides, and below the root's 1 px top border.
+    const lift = collapsed ? null : this.pinSort.lifted();
+    const liftA = lift ? byAddr.get(lift.key) : null;
+    const liftedRow = liftA
+      ? div().id(lift.id).absolute().left(8).right(8).top(lift.top / z - 1)
+        .when(lift.glide, (el) => el.transition("top", MOTION))
+        .child(row(liftA, 0, this.tree(all, liftA.address), true))
+      : null;
+    const commit = (order, cx) => this.setPlaces(newPlaces(order, (a) => this.places.get(a) ?? Infinity), cx);
 
     return v_flex()
+      .id("agents-root")
+      .relative()
+      .overflow_hidden()
       .size_full()
       .min_h(0)
       .bg(t.chrome)
       .border_t(1)
       .border_color(t.border)
       .text_size(13)
+      // my-agents: while a pinned row is pressed or dragged, the whole window's pointer moves and
+      // the release, wherever they happen (sortable.js).
+      .when(this.pinSort.active(), (el) => el
+        .on_window_mouse_move((e, cx) => this.pinSort.move(e, cx))
+        .on_window_mouse_up("left", (_e, cx) => this.pinSort.up(cx, commit)))
       .when(!collapsed, (el) =>
         el.child(
           h_flex()
@@ -673,14 +646,8 @@ export default class Agents extends View {
       .when(list.length === 0 && !collapsed, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
-      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always")
-        // my-agents: drags in Pinned. Each pinned box notes that the pointer is over it (this.hit)
-        // before this hears the move; let go anywhere else, or outside the list, nothing changes.
-        .on_mouse_move((e, cx) => this.dragMove(e, cx))
-        .on_mouse_up("left", (_e, cx) => this.drop(cx))
-        .on_hover((inside, cx) => { if (!inside) this.cancel(cx); })
-        .on_mouse_down("left", (_e, cx) => { if (this.drag?.moved) this.cancel(cx); })
-        .children(rows))
+      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows))
+      .when(Boolean(liftedRow), (el) => el.child(liftedRow))
       .when(collapsed, (el) =>
         el.child(
           h_flex()

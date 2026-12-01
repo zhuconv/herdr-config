@@ -33,7 +33,7 @@ Projects span machines and directories. The top bar shows one project at a time,
 
 | Feature | What it gives you |
 |---|---|
-| **Cross-machine Projects panel** | Group *machine · directory* pairs into projects (subdirectories inherit their parent; unfiled paths go to *Unsorted*). Click a project to fold it, click a folder pill to list conversations, or drag pills between projects. |
+| **Cross-machine Projects panel** | Group *machine · directory* pairs into projects (subdirectories inherit their parent; unfiled paths go to *Unsorted*). Click a project to fold it, click a folder pill to list conversations, or drag pills between projects. Drag a project up or down to reorder: its row lifts and the others make room. |
 | **Focused project tab bar** | Shows only the active project's tabs across every space and machine, grouped by directory (marked with a color dot and underline when a folder has 2+ tabs) and numbered for `⌘1–⌘9`. |
 | **Drag-to-split panes** | Drop one tab onto another for a side-by-side split (hold `⌥` to stack vertically), or onto an edge to reorder. Drag a name out, right-click, or use the pane header button to unsplit. |
 | **New directory on any machine** | Click **+** on a project row (or right-click → *New directory…*) to pick a machine and path with live remote Tab-completion, create the folder, register it, and start an agent there. |
@@ -47,7 +47,7 @@ Projects span machines and directories. The top bar shows one project at a time,
 | **`⌃Tab` context cards** | Switches across panes in MRU order—including background sessions, shells, and the other half of a split—showing each agent's latest prompt and reply (plus what an awaiting Codex wants to run). |
 | **`⌘G` jump with border halo** | Jumps from any macOS app (via Raycast) to the agent that most recently rang. A color-matched glow spreads around the target pane's outer border and fades so you spot it immediately inside a split tab. |
 | **Quiet agents (Bg)** | The bell on an Agents list row moves that agent into a *Bg* group at the bottom. Its status keeps updating there, but its finish makes no sound, no toast and no phone notification, and `⌘G` passes it by. When it needs you, it rings as usual and moves up to *Needs you*. |
-| **Pinned order** | Drag a pinned agent onto another in the Agents list to reorder *Pinned*. The order then holds still whatever their states, the same on every Herdr client, and a new pin joins at the bottom. |
+| **Pinned order** | Drag a pinned agent up or down in the Agents list to reorder *Pinned*, the same way as projects. The order then holds still whatever their states, the same on every Herdr client, and a new pin joins at the bottom. |
 | **Resume exited agents (`⌘⇧T`)** | Exiting a standalone agent (`Ctrl+C`, `/exit`, crash) closes its pane cleanly; `⌘⇧T` resumes the conversation in place (`claude --resume`, `agy --conversation`) or jumps to it if already running elsewhere. |
 | **One-click Fork (local & Slurm)** | Hover a Claude pane header and click **Fork** (`--resume <id> --fork-session`) to branch `<name> (fork)` beside it—including `claude attach` sessions and sessions running on Slurm compute nodes over `ssh`/`idev`. |
 | **Background jobs & silent compactions** | `claude attach` sessions report live *working / needs you / done* states on Mac and remote servers. Idle and `/compact` compactions clear transient status so Herdr never fires false "done" alerts. |
@@ -161,7 +161,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `herdr-app/keys.json`, `settings.json`, `programs.json`, `themes/` | Keybindings, font/zoom/theme (`option_as_alt: "on"` so `⌥1–⌥9` works under CJK IMEs), and custom program icons. |
 | `herdr-app/fonts/` | Hack 3.003, the terminal font `settings.json` names (MIT and Bitstream Vera licenses, `Hack-LICENSE.md`). Neither macOS nor Herdr ships it; without it Herdr falls back to JetBrains Mono. |
 | `herdr-app/layouts/my-main.json` | Layout *my-main*: soft blue-gray focus border, compact sidebar (`my-chrome` → `my-projects` → `my-agents`), custom headers, and menus. |
-| `herdr-app/mods/my-projects/` | Cross-machine Projects panel, `optwatch.c` (`⌥` badge helper), and `title.js` (ActivityWatch window titles). |
+| `herdr-app/mods/my-projects/` | Cross-machine Projects panel, `optwatch.c` (`⌥` badge helper), `title.js` (ActivityWatch window titles), and `sortable.js` (drag-to-reorder, shared with *Pinned*). |
 | `herdr-app/mods/my-tabs/` | Project-scoped tab bar, drag-to-split (`layoutdoc.js`), tab-to-session rename (`rename.js`), reopen & exited-agent resume (`reopen.js`), safe manager close (`ask.js`, `workers.js`), `⌘G` target layout (`waiting.js`, `glow.js`), background job watcher (`jobs.js`), and automatic update checks (`updatecheck.js`). |
 | `herdr-app/mods/my-agents/`, `my-peek/` | Agents list (`agent · space`, worker nesting, machine badges, inline *Keep as tab*, the quiet *Bg* group, drag-ordered *Pinned*) and remote-aware worker Peek bar. |
 | `herdr-app/mods/my-pane/`, `my-menu/` | Pane headers with hover **Fork** (local & Slurm compute nodes) and **Move to new tab**, plus split/worker context menus. |
