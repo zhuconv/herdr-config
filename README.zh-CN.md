@@ -112,15 +112,15 @@ git clone https://github.com/zhuconv/herdr-config.git ~/herdr-config
 
 ### 2. 部署到远程服务器 / 集群（`hc`）
 
-一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`）、Claude 短命令与 `/auth` Mod，以及本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限）同步到远程机器（`diagram-design` 本身由 `zhuconv/viberesearch` 的安装脚本装到各台机器）：
+一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`）、Claude 短命令与 `/auth` Mod、本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限），以及 Herdr 终端的 Warp 风格 shell 层（`herdr-shell/`，连同 starship、Atuin 和 zsh 插件）同步到远程机器（`diagram-design` 本身由 `zhuconv/viberesearch` 的安装脚本装到各台机器）：
 
 ```sh
-./install.sh --remote <机器名>      # 机器名来自 `hc machine ls`（远端仅需 python3）
+./install.sh --remote <机器名>      # 机器名来自 `hc machine ls`（远端需要 python3；shell 层还需要 zsh 5.8+）
 ```
 
 在 Slurm 集群上，计算节点里的钩子会通过 SSH（`$HC_VIA` 或 `$SLURM_SUBMIT_HOST`）把会话节点信息传回登录节点，因此直接点窗格头部的 **Fork** 也能在同一个计算节点上拉起副本。
 
-Herdr 终端里的 Warp 风格 shell 层（`herdr-shell/`）用它自己的脚本装到服务器上，同时装好 starship、Atuin 和 zsh 插件：
+只改了 shell 层、只想把它发出去时，直接跑它自己的安装脚本（`--remote` 调用的也是它）：
 
 ```sh
 ~/.config/herdr-shell/install-server <machine>...
@@ -180,7 +180,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 
 | 路径 | 作用 |
 |---|---|
-| `herdr-shell/` | Mac 和每台服务器上 Herdr 终端的 Warp 风格 zsh 层（服务器上 bash 会把 Herdr pane 交给它）：Warp 配色和图标的 starship 提示行、命令在下一行，自动建议、语法高亮、补全、Atuin 的 Ctrl+R，还有 `ask.zsh`（在提示符下打的问题直接问 Claude，仅 Mac）。`install.sh` 把它放到 `~/.config/herdr-shell`（新 Mac 还要在 `~/.zshrc` 末尾加上它 README 里给的几行）；`install-server <machine>` 把它装到服务器上。详见 `herdr-shell/README.md`。 |
+| `herdr-shell/` | Mac 和每台服务器上 Herdr 终端的 Warp 风格 zsh 层（服务器上 bash 会把 Herdr pane 交给它）：Warp 配色和图标的 starship 提示行、命令在下一行，自动建议、语法高亮、补全、Atuin 的 Ctrl+R，还有 `ask.zsh`（在提示符下打的问题直接问 Claude，仅 Mac）。`install.sh` 把它放到 `~/.config/herdr-shell`（新 Mac 还要在 `~/.zshrc` 末尾加上它 README 里给的几行）；`./install.sh --remote <machine>` 会（通过 `install-server`）把它装到服务器上。详见 `herdr-shell/README.md`。 |
 
 ### 安装同步与辅助脚本
 

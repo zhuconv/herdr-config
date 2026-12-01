@@ -3,8 +3,9 @@
 #
 #   ~/.config/herdr-shell/install-server <machine>...
 #
-# Every server gets the layer (the user, 2026-11-19): run this after adding a machine to hc.
-# Rerunning is safe. It copies the layer's files again, installs starship and atuin only when
+# Every server gets the layer (the user, 2026-11-19). herdr-config's `./install.sh --remote
+# <machine>` runs this as its last step, from the repo's herdr-shell/, so a machine set up with it
+# has the layer; run this alone to send a layer edit out. Rerunning is safe. It copies the layer's files again, installs starship and atuin only when
 # the pinned version is missing, imports shell history into atuin only into an empty history, and
 # adds the herdr-shell block to the login shell's rc file once. Whatever it replaces is copied
 # first to ~/.local/share/herdr-warp-setup/backups/<time>/ on that server. It ends by opening a
@@ -17,7 +18,9 @@
 # atuin release builds; any other system or CPU stops with a note.
 
 set -uo pipefail
-LAYER=$HOME/.config/herdr-shell
+# The layer this script sits in: ~/.config/herdr-shell, or herdr-shell/ in herdr-config when
+# install.sh --remote runs it.
+LAYER=$(cd "$(dirname "$0")" && pwd)
 FILES=(atuin.toml bashrc.bash ls_colors.sh palette.sh README.md starship.toml zshrc.zsh zserver.zsh zdot/.zshenv zdot/.zshrc)
 STARSHIP_VERSION=1.27.0
 ATUIN_VERSION=18.24.5

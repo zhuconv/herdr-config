@@ -14,8 +14,9 @@
 # puts the hook on that machine, so Claude, Codex and Antigravity (agy) sessions running there in
 # Herdr terminals fill their ⌃Tab cards too (codex there runs --no-daemon in them, and Codex is
 # asked to trust the hook; agy's terminals take their conversation's name), the hc-workers and
-# hc-find skills, so an agent there can be a manager and find a session by its name, and the short
-# command names. It needs python3 there.
+# hc-find skills, so an agent there can be a manager and find a session by its name, the short
+# command names, and the shell layer for Herdr panes (herdr-shell/, through its own install-server).
+# It needs python3 there, and zsh 5.8+ for the shell layer.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -115,7 +116,16 @@ if [ "${1:-}" = "--remote" ]; then
       chmod 700 "$HOME/.config/artifact-site" "$HOME/.config/artifact-site/tokens" 2>/dev/null || true
       chmod 600 "$HOME/.config/artifact-site/config.json" "$HOME/.config/artifact-site/tokens/"* 2>/dev/null || true'
   fi
-  echo "$m: agent-note, artifact-site (plus artifact-design where the private submodule is here), the codex function, the hc-workers and hc-find skills, the short command names and /auth are in place. Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
+  # The shell layer for Herdr panes, from this checkout's herdr-shell/: its own installer copies it,
+  # sets up starship, atuin and the zsh plugins there, and checks it in a new terminal.
+  done_list="agent-note, artifact-site (plus artifact-design where the private submodule is here), the codex function, the hc-workers and hc-find skills, the short command names"
+  later="Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
+  if herdr-shell/install-server "$m"; then
+    echo "$m: $done_list, /auth and the shell layer for Herdr panes are in place. $later"
+  else
+    echo "$m: $done_list and /auth are in place; the shell layer for Herdr panes isn't (see above). $later"
+    exit 1
+  fi
   exit 0
 fi
 

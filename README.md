@@ -112,15 +112,15 @@ Existing files are backed up to `~/.config/herdr-app.backup-<timestamp>/` before
 
 ### 2. Provision a Remote Machine (`hc`)
 
-Install the cross-agent `agent-note` hooks (`cc`, Codex `--no-daemon` + hook trust, `agy`), shared skills (`hc-workers`, `hc-find`, `artifact-site`), Claude mods (`short-names`, `/auth`), and private `~/.config/claude-accounts` + `~/.config/artifact-site` credentials (`0600`) onto any `hc` host (`diagram-design` itself goes on each machine through `zhuconv/viberesearch`'s bootstrap):
+Install the cross-agent `agent-note` hooks (`cc`, Codex `--no-daemon` + hook trust, `agy`), shared skills (`hc-workers`, `hc-find`, `artifact-site`), Claude mods (`short-names`, `/auth`), private `~/.config/claude-accounts` + `~/.config/artifact-site` credentials (`0600`), and the Warp-style shell layer (`herdr-shell/`, with starship, Atuin and the zsh plugins) onto any `hc` host (`diagram-design` itself goes on each machine through `zhuconv/viberesearch`'s bootstrap):
 
 ```sh
-./install.sh --remote <machine>      # <machine> from `hc machine ls` (requires python3 on remote)
+./install.sh --remote <machine>      # <machine> from `hc machine ls` (requires python3 on remote; zsh 5.8+ for the shell layer)
 ```
 
 On Slurm clusters where agents run on compute nodes, the hook forwards pane metadata (`note.session`, `note.cwd`, `note.host`) back to the login node over SSH (`$HC_VIA` or `$SLURM_SUBMIT_HOST`), enabling one-click **Fork** directly onto the right compute node.
 
-The Warp-style shell layer (`herdr-shell/`) goes to servers with its own installer, which also sets up starship, Atuin and the zsh plugins there:
+To send only a shell-layer edit out, run the layer's own installer, which `--remote` calls:
 
 ```sh
 ~/.config/herdr-shell/install-server <machine>...
@@ -180,7 +180,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 
 | Path | Role |
 |---|---|
-| `herdr-shell/` | The Warp-style zsh layer for Herdr terminals on the Mac and every server (bash on a server hands Herdr panes to it): a starship prompt in Warp's colors and icons with the command on the next line, autosuggestions, syntax highlighting, completion, Atuin's Ctrl+R, and `ask.zsh`, which sends a question typed at the prompt to Claude (Mac only). `install.sh` puts it in `~/.config/herdr-shell` (a Mac also needs the lines its README gives at the end of `~/.zshrc`); `install-server <machine>` installs it on a server. Details in `herdr-shell/README.md`. |
+| `herdr-shell/` | The Warp-style zsh layer for Herdr terminals on the Mac and every server (bash on a server hands Herdr panes to it): a starship prompt in Warp's colors and icons with the command on the next line, autosuggestions, syntax highlighting, completion, Atuin's Ctrl+R, and `ask.zsh`, which sends a question typed at the prompt to Claude (Mac only). `install.sh` puts it in `~/.config/herdr-shell` (a Mac also needs the lines its README gives at the end of `~/.zshrc`); `./install.sh --remote <machine>` installs it on a server (through `install-server`). Details in `herdr-shell/README.md`. |
 
 ### Install, Sync & Utilities
 
