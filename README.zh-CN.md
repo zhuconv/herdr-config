@@ -96,7 +96,7 @@
 - **Xcode Command Line Tools**（`clang`，用于编译两个轻量快捷键/修饰键辅助程序）
 - **Python 3** + 你在用的任意 Agent CLI：[Claude Code](https://claude.com/claude-code)、[Codex](https://github.com/openai/codex)、Antigravity (`agy`)
 - **jq**（Claude Code 和 `agy` 的状态栏要用，macOS 15 起自带）
-- *可选：* **Node.js / `npx`**（Node 24+ 供本机 `@artifact-site/cli` 使用，无 Node 环境自动走内置 Python HTTP 回退；[`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design) 由 [`zhuconv/viberesearch`](https://github.com/zhuconv/viberesearch) 的安装脚本统一安装，这里只为 `agy` 建链接）、`cswap`（`uv tool install claude-swap`，供 `/auth` 切号用）、[Raycast](https://www.raycast.com)（供全局 `⌘G` 用）
+- *可选：* **Node.js / `npx`**（Node 24+ 供本机 `@artifact-site/cli` 使用，无 Node 环境自动走内置 Python HTTP 回退；[`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design) 由 [`zhuconv/viberesearch`](https://github.com/zhuconv/viberesearch) 的安装脚本统一安装，不由本仓库安装）、`cswap`（`uv tool install claude-swap`，供 `/auth` 切号用）、[Raycast](https://www.raycast.com)（供全局 `⌘G` 用）
 
 ### 1. 在新 Mac 上安装
 
