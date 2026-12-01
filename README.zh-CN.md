@@ -112,7 +112,7 @@ git clone https://github.com/zhuconv/herdr-config.git ~/herdr-config
 
 ### 2. 部署到远程服务器 / 集群（`hc`）
 
-一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、缺少时连 Antigravity CLI 本身（第一次启动时登录）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`）、本机有的 Skill（`zhuconv/viberesearch` 的安装脚本装的那些，包括 `diagram-design`，再加 `zenius` 的 Skill；跑不了这个安装脚本的机器，比如没有 Node 24、或者登录节点限制线程数，就拷本机的）、Claude 短命令与 `/auth` Mod、本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限），以及 Herdr 终端的 Warp 风格 shell 层（`herdr-shell/`，连同 starship、Atuin 和 zsh 插件）同步到远程机器，最后把那台机器和本机核对一遍：
+一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、缺少时连 Antigravity CLI 本身（第一次启动时登录）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`）、本机有的 Skill（`zhuconv/viberesearch` 的安装脚本装的那些，包括 `diagram-design`，再加 `zenius` 的 Skill；跑不了这个安装脚本的机器，比如没有 Node 24、或者登录节点限制线程数，就拷本机的）、Claude 短命令与 `/auth` Mod、三端的状态栏（连同 Codex 的主题）、本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限），以及 Herdr 终端的 Warp 风格 shell 层（`herdr-shell/`，连同 starship、Atuin 和 zsh 插件）同步到远程机器，最后把那台机器和本机核对一遍：
 
 ```sh
 ./install.sh --remote <机器名>      # 机器名来自 `hc machine ls`（远端需要 python3；shell 层还需要 zsh 5.8+）
@@ -181,7 +181,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 
 | 路径 | 作用 |
 |---|---|
-| `herdr-shell/` | Mac 和每台服务器上 Herdr 终端的 Warp 风格 zsh 层（服务器上 bash 会把 Herdr pane 交给它）：Warp 配色和图标的 starship 提示行、命令在下一行，自动建议、语法高亮、补全、Atuin 的 Ctrl+R，还有 `ask.zsh`（在提示符下打的问题直接问 Claude，仅 Mac）。`install.sh` 把它放到 `~/.config/herdr-shell`（新 Mac 还要在 `~/.zshrc` 末尾加上它 README 里给的几行）；`./install.sh --remote <machine>` 会（通过 `install-server`）把它装到服务器上。详见 `herdr-shell/README.md`。 |
+| `herdr-shell/` | Mac 和每台服务器上 Herdr 终端的 Warp 风格 zsh 层（服务器上 bash 会把 Herdr pane 交给它）：Warp 配色和图标的 starship 提示行、命令在下一行，自动建议、语法高亮、补全、Atuin 的 Ctrl+R，还有 `ask.zsh`（在提示符下打的问题直接问 Claude，仅 Mac）。`install.sh` 通过 `install-mac` 把它装到 Mac 上（在 `~/.zshrc` 末尾加上它那几行，缺 starship、Atuin 或 zsh 插件时一并装上）；`./install.sh --remote <machine>` 会（通过 `install-server`）把它装到服务器上。详见 `herdr-shell/README.md`。 |
 
 ### 安装同步与辅助脚本
 

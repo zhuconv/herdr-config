@@ -6,7 +6,8 @@
 # status lines of Claude Code, Codex and the Antigravity CLI (and Codex's theme), Yours
 # (artifact-site) for all three, Claude Code's artifact-design skill in its Yours edition where
 # the private submodule
-# agent-plugin/claude/builtin-skills is checked out, and the Raycast ⌘G script.
+# agent-plugin/claude/builtin-skills is checked out, the shell layer for Herdr panes (herdr-shell/,
+# through its own install-mac), and the Raycast ⌘G script.
 # Safe to run again to update. Anything it replaces is copied first to
 # ~/.config/herdr-app.backup-<time>/ (paths relative to your home folder).
 #
@@ -16,7 +17,7 @@
 # asked to trust the hook; agy's terminals take their conversation's name). It also brings agy
 # itself where it's missing (its first start asks to sign in), the hc-workers and hc-find skills,
 # so an agent there can be a manager and find a session by its name, the short command names, the
-# skills this Mac has (zhuconv/viberesearch's bootstrap and zenius's skill, or this Mac's copies
+# status lines of Claude Code, Codex and agy as here (and Codex's theme), the skills this Mac has (zhuconv/viberesearch's bootstrap and zenius's skill, or this Mac's copies
 # where the bootstrap can't run), and the shell layer for Herdr panes (herdr-shell/, through its
 # own install-server). Last, it checks the machine against this Mac. It needs python3 there, and
 # zsh 5.8+ for the shell layer.
@@ -114,11 +115,18 @@ if [ "${1:-}" = "--remote" ]; then
   hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-agent-note.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-edit-guard.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/shared/add-artifact-site.py
-  # agy's status line, and the settings a server's agy has, with this Mac's model
-  # (agent-plugin/antigravity/add-server-settings.py).
+  # The status lines, as on this Mac: Claude Code's and agy's run the scripts sent here; Codex's is
+  # its own, with its theme, from agent-plugin/codex/tui.toml (only where Codex has run). Codex's
+  # script reads tui.toml beside itself, so both go to a folder there for the run.
+  send .claude/statusline.sh agent-plugin/claude/statusline.sh
   send .config/antigravity/statusline.sh agent-plugin/antigravity/statusline.sh
-  hc exec --on "$m" -- chmod +x .config/antigravity/statusline.sh
+  hc exec --on "$m" -- chmod +x .claude/statusline.sh .config/antigravity/statusline.sh
+  hc exec --on "$m" -i -- python3 - <agent-plugin/claude/add-statusline.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-statusline.py
+  hc file write --on "$m" .cache/herdr-codex-tui/add-statusline.py <agent-plugin/codex/add-statusline.py >/dev/null
+  hc file write --on "$m" .cache/herdr-codex-tui/tui.toml <agent-plugin/codex/tui.toml >/dev/null
+  hc exec --on "$m" -- sh -c 'python3 .cache/herdr-codex-tui/add-statusline.py; e=$?; rm -rf .cache/herdr-codex-tui; exit $e'
+  # The settings a server's agy has, with this Mac's model (agent-plugin/antigravity/add-server-settings.py).
   model=$(python3 -c 'import json, os; print(json.load(open(os.path.expanduser("~/.gemini/antigravity-cli/settings.json"))).get("model", ""))' 2>/dev/null || true)
   hc exec --on "$m" -i -- python3 - "$model" <agent-plugin/antigravity/add-server-settings.py
   hc exec --on "$m" -- mkdir -p .local/share/agent-note
@@ -247,7 +255,7 @@ if [ "${1:-}" = "--remote" ]; then
   fi
   later="Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
   if [ -z "$problems" ]; then
-    echo "$m: agent-note, artifact-site (plus artifact-design where the private submodule is here), agy, the codex function, the skills, the short command names, /auth and the shell layer for Herdr panes are in place. $later"
+    echo "$m: agent-note, artifact-site (plus artifact-design where the private submodule is here), agy, the codex function, the status lines, the skills, the short command names, /auth and the shell layer for Herdr panes are in place. $later"
     exit 0
   fi
   echo "$m: not all in place (${problems#, }: see above); the rest is. $later"
@@ -363,6 +371,11 @@ python3 agent-plugin/codex/add-statusline.py
 sh -c "$ADD_RC" sh "$RC_LINE"
 chmod +x "$HOME/.local/bin/codex-hooks-trust"
 "$HOME/.local/bin/codex-hooks-trust" || true
+
+# The shell layer for Herdr panes (herdr-shell/, which paths.sh puts in ~/.config/herdr-shell): its
+# own installer adds its block to ~/.zshrc and atuin's config, and starship, atuin and the zsh
+# plugins where this Mac has none.
+herdr-shell/install-mac || echo "The shell layer for Herdr panes isn't all set up (above)."
 
 # Small C helpers. The Command Line Tools' default SDK can be newer than its compiler; then an
 # older SDK that links is used.

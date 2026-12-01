@@ -138,8 +138,11 @@ grays don't):
 This folder is `herdr-shell/` in herdr-config (`~/PyProjects/herdr`, github.com/zhuconv/herdr-config),
 listed in its `paths.sh`. Edit it here, in `~/.config/herdr-shell`: `./save.sh` in herdr-config copies
 it into the repo and pushes, and `./install.sh` on another Mac puts it in `~/.config/herdr-shell`.
-That Mac also needs these lines at the end of `~/.zshrc`, and p10k skipped when `HC_TERMINAL_ID` is
-set (see the top of this Mac's `~/.zshrc`):
+It then runs `install-mac` (run it alone to redo it), which adds these lines at the end of
+`~/.zshrc`, atuin's config, and what that Mac lacks of starship, atuin (the builds `install-server`
+pins, in `~/.local/bin`) and the zsh plugins (from the machine `install-server` takes them from).
+If that Mac's `~/.zshrc` loads p10k or another prompt, skip it when `HC_TERMINAL_ID` is set, as the
+top of this Mac's `~/.zshrc` does:
 
 ```zsh
 # >>> herdr-shell: Warp-style layer, Herdr panes only (see ~/.config/herdr-shell) >>>

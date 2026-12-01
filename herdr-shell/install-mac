@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Set this layer up on this Mac. herdr-config's install.sh runs it once it has put the layer's files
+# in ~/.config/herdr-shell; run it alone to redo it. Rerunning is safe. It adds:
+#   - the layer's block at the end of ~/.zshrc, once: Herdr panes (HC_TERMINAL_ID set) load
+#     zshrc.zsh and ask.zsh, and every other shell keeps ~/.zshrc as it was;
+#   - atuin's config (atuin.toml as ~/.config/atuin/config.toml), unless that file is your own;
+#   - what the layer uses, where this Mac has none: starship and atuin (the release builds
+#     install-server pins, checked against their sha256, in ~/.local/bin), and the zsh plugins
+#     (copied through hc from the machine install-server takes them from).
+# Whatever it replaces is copied first to ~/.local/share/herdr-warp-setup/backups/<time>/.
+
+set -uo pipefail
+LAYER=$(cd "$(dirname "$0")" && pwd)
+pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$LAYER/install-server"; }   # install-server keeps the pins
+BACKUP=$HOME/.local/share/herdr-warp-setup/backups/$(date +%Y%m%d-%H%M%S)
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+backup() { mkdir -p "$BACKUP" && cp -p "$1" "$BACKUP/"; }
+
+# The block, at the end of ~/.zshrc so all of the file runs first.
+if ! grep -qsF 'herdr-shell: Warp-style layer' "$HOME/.zshrc"; then
+  [ -f "$HOME/.zshrc" ] && backup "$HOME/.zshrc"
+  cat >>"$HOME/.zshrc" <<'EOF'
+
+# >>> herdr-shell: Warp-style layer, Herdr panes only (see ~/.config/herdr-shell) >>>
+if [[ -n "$HC_TERMINAL_ID" && -r ~/.config/herdr-shell/zshrc.zsh ]]; then source ~/.config/herdr-shell/zshrc.zsh; fi
+if [[ -n "$HC_TERMINAL_ID" && -r ~/.config/herdr-shell/ask.zsh ]]; then source ~/.config/herdr-shell/ask.zsh; fi  # quick chat: a question typed here goes to Claude (⌘↩ or ⌃G: any line)
+# <<< herdr-shell <<<
+EOF
+  if zsh -n "$HOME/.zshrc"; then echo "~/.zshrc: the layer's block added (Herdr panes load ~/.config/herdr-shell)."
+  else echo "~/.zshrc: the layer's block added, but zsh reports an error in the file (above)."; fi
+fi
+
+# atuin's config, the same file on every machine, unless it is someone's own.
+c=$HOME/.config/atuin/config.toml
+if [ ! -s "$c" ] || head -1 "$c" | grep -q '^## Atuin for Herdr panes'; then
+  if ! cmp -s "$LAYER/atuin.toml" "$c"; then
+    [ -f "$c" ] && backup "$c"
+    mkdir -p "${c%/*}" && cp "$LAYER/atuin.toml" "$c" && echo "atuin: its config is the layer's atuin.toml."
+  fi
+else
+  echo "atuin: kept your own ~/.config/atuin/config.toml."
+fi
+
+# starship and atuin, where neither PATH nor ~/.local/bin has them: the pinned macOS build.
+tool() { # tool <name> <its pin in install-server> <release url>
+  local name=$1 version f
+  version=$(pin "$2") f=$1-aarch64-apple-darwin.tar.gz
+  command -v "$name" >/dev/null 2>&1 || [ -x "$HOME/.local/bin/$name" ] && return 0
+  if [ "$(uname -m)" != arm64 ]; then echo "$name: not installed (a pinned build is set for Apple silicon only)."; return 1; fi
+  if (cd "$TMP" && curl -fsSL --retry 2 -o "$f" "$3/v$version/$f" && curl -fsSL --retry 2 -o "$f.sha256" "$3/v$version/$f.sha256" &&
+      [ "$(cut -d' ' -f1 <"$f.sha256" | tr -d '\r\n')" = "$(shasum -a 256 "$f" | cut -d' ' -f1)" ] &&
+      mkdir -p "x-$name" "$HOME/.local/bin" && tar xzf "$f" -C "x-$name" &&
+      install -m 755 "$(find "x-$name" -type f -name "$name" | head -1)" "$HOME/.local/bin/$name"); then
+    echo "$name $version installed in ~/.local/bin."
+    case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "  ~/.local/bin isn't on PATH: add it (in ~/.zprofile), or Herdr panes won't find $name." ;; esac
+  else
+    echo "$name: the pinned build didn't install, so the layer goes without it."
+  fi
+}
+tool starship STARSHIP_VERSION https://github.com/starship/starship/releases/download
+tool atuin ATUIN_VERSION https://github.com/atuinsh/atuin/releases/download
+
+# The zsh plugins (autosuggestions, highlighting, completions), where none of the places zshrc.zsh
+# looks (its _hs_roots) has them.
+for root in "$HOME/.local/share/herdr-shell/zsh" "$HOME/.config/kaku/zsh/plugins" /opt/homebrew/share; do
+  [ -r "$root/zsh-autosuggestions/zsh-autosuggestions.zsh" ] && exit 0
+done
+from=$(pin PLUGINS_FROM)
+if hc exec --on "$from" -- sh -c 'tar czf - -C ~/.local/share --exclude="*.zwc" herdr-shell/zsh | base64 -w0' >"$TMP/plugins.b64" &&
+   mkdir -p "$HOME/.local/share" && base64 -d <"$TMP/plugins.b64" | tar xzf - -C "$HOME/.local/share"; then
+  echo "zsh plugins copied from $from into ~/.local/share/herdr-shell/zsh."
+else
+  echo "zsh plugins not copied ($from not reachable through hc?): no suggestions or highlighting until they are."
+fi
