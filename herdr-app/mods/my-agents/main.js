@@ -1,10 +1,14 @@
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 // A viewed done agent stays in Done until left.
+// my-agents: a Bg group at the bottom, for agents you put there (the bell on a row): one rings
+// only when it needs you, and (by priority) waits in Needs you then. Its finishing makes no sound
+// or toast (mods/my-toast), ⌘G passes it by (mods/my-tabs waiting.js), and the phone stays quiet
+// (mobile/hub/push.js): all of them read its terminal's label (projects.js BG).
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
-import { agentKeys, withBackground, sessionTitle, projectOf, starters, filedPane, LOCAL_KEY } from "./projects.js";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, hc } from "herdr";
+import { agentKeys, withBackground, sessionTitle, projectOf, starters, filedPane, LOCAL_KEY, BG, inBg } from "./projects.js";
 
 // my-agents: background sessions too (`claude attach` to one), which Herdr's agents() leaves
 // out: projects.js withBackground (a copy of mods/my-projects/model.js).
@@ -90,7 +94,27 @@ export default class Agents extends View {
     this.pendingPins = JSON.parse(localStorage.getItem("pins") ?? "[]");
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
+    // Bg moves asked for (address -> in Bg), shown until the core echoes the label.
+    this.bgWant = new Map();
     cx.timer.every(30000, (cx) => cx.notify());
+  }
+
+  // In the Bg group: its terminal's label (projects.js BG), or the move just asked for.
+  isBg(a, termOf) {
+    return this.bgWant.get(a.address) ?? inBg(termOf.get(a.address)?.labels);
+  }
+
+  // A failed write puts the row back.
+  setBg(address, on, cx) {
+    this.bgWant.set(address, on);
+    cx.spawn(async (cx) => {
+      let ok = false;
+      try { ok = (await hc(["label", address, `${BG}=${on ? "1" : ""}`])).code === 0; } catch {}
+      if (!ok && this.bgWant.get(address) === on) {
+        this.bgWant.delete(address);
+        cx.notify();
+      }
+    });
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
@@ -280,6 +304,8 @@ export default class Agents extends View {
     const picked = picking?.list?.[picking.index] ?? null;
     // Read each snapshot once: every host read copies the whole list into JS.
     const paneList = panes(), spaceList = spaces(), all = terminals();
+    const termOf = new Map(all.map((x) => [x.address, x]));
+    for (const [addr, on] of this.bgWant) if (!termOf.has(addr) || inBg(termOf.get(addr).labels) === on) this.bgWant.delete(addr);
     let list = withBackground(agents(), { panes: paneList, spaces: spaceList, terminals: all, keys: agentKeys(shared("new-menu.agents")) });
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     this.migratePins(all);
@@ -302,8 +328,11 @@ export default class Agents extends View {
     const rankOf = (a) => urgency.get(a.address);
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
     const pinned = list.filter((a) => a.pinned);
-    const rest = list.filter((a) => !a.pinned);
-    list = [...pinned, ...rest];
+    // Bg: what's in it, unless it needs you; a pinned one stays with Pinned.
+    const quiet = (a) => !a.pinned && this.isBg(a, termOf) && !(byPriority && rankOf(a) === RANK.blocked);
+    const bg = list.filter(quiet);
+    const rest = list.filter((a) => !a.pinned && !quiet(a));
+    list = [...pinned, ...rest, ...bg];
     setAgentOrder(list.map((a) => a.address));
 
     const withKids = (a, i) => {
@@ -345,7 +374,6 @@ export default class Agents extends View {
     const tabs = new Map(spaceList.flatMap(s => s.tabs).map(tab => [tab.id, tab]));
     // Each agent's project (null: Unsorted), from its pane's folder and its machine.
     const paneOf = new Map(paneList.map((p) => [p.pane, p]));
-    const termOf = new Map(all.map((x) => [x.address, x]));
     const spaceOf = new Map(spaceList.flatMap((s) => (s.tabs ?? []).map((tab) => [tab.id, s])));
     const filed = shared(PROJECTS);
     // A kept worker's (a pinned one has a row of its own): its starter's (projects.js starters).
@@ -406,6 +434,23 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
+      const inGroup = this.isBg(a, termOf);
+      const bell = div()
+        .id(`bg-${a.address}`)
+        .flex_none()
+        .p(2)
+        .rounded(4)
+        .text_color(t.dim)
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(inGroup ? "Out of Bg: alerts as before" : "Move to Bg: alerts only when it needs you")
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          this.setBg(a.address, !inGroup, cx);
+          this.hovered = null;
+          cx.notify();
+        })
+        .child(svg(`mods/my-agents/${inGroup ? "bell" : "bell-off"}.svg`).size(13));
       // An automatic tab number says nothing.
       // my-agents: the agent comes first, then its project, dimmed ("fix-login · web-app"),
       // in every view: a space header doesn't say the project. An Unsorted agent names none.
@@ -440,7 +485,7 @@ export default class Agents extends View {
           .when(Boolean(project), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${project}`))))
         .when(Boolean(machine), el => el.child(div().flex_none().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
-        .when(this.hovered === a.address, el => el.child(pin))
+        .when(this.hovered === a.address, el => el.child(h_flex().flex_none().gap(2).items_center().child(bell).child(pin)))
         .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
         .child(this.status(t, a, byPriority && !isPinned));
     };
@@ -454,6 +499,7 @@ export default class Agents extends View {
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
       else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
     }
+    if (bg.length) groups.push({ id: "bg", label: "Bg", status: null, members: bg });
 
     // A group's header; it folds the group. Folded, it says how many and the most urgent state.
     const header = (g) => {

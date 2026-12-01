@@ -289,6 +289,20 @@ export const noteStatus = (labels) => {
   return s === "working" || s === "idle" ? s : null;
 };
 
+// The Agents list's Bg group (mods/my-agents): an agent put there rings only when it needs you.
+// Its finishing makes no sound and no toast, ⌘G passes it by, and the phone's hub sends nothing
+// (mobile/hub/push.js). A label on its terminal says so, which every Herdr client and the hubs read.
+export const BG = "my-agents.bg";
+export const inBg = (labels) => Boolean(labels?.[BG]);
+
+// Herdr plays its done sound for every agent alike, so settings.json's sounds.done names a silent
+// file instead (SILENT), and the toast Herdr opens for a finish plays Herdr's own sound (DONE_SOUND)
+// unless the agent is in Bg (mods/my-toast). toastRings: that's how the sounds are set now; with
+// another sounds.done (or none), Herdr plays it itself, for every agent.
+export const SILENT = "mods/my-toast/silent.wav";
+export const DONE_SOUND = "mods/my-toast/done.mp3";
+export const toastRings = (s) => s?.sounds?.enabled !== false && s?.sounds?.done === SILENT;
+
 // The Agents list (mods/my-agents) with background sessions too (`claude attach` to one), which
 // Herdr's agents() leaves out: found by runsAgent, their state from noteStatus (idle without
 // one). Each goes in at its place in space, tab, pane order (the grouped view puts neighbours

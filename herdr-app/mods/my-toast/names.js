@@ -19,3 +19,11 @@ export function retitle(p, live) {
   const who = m ? agentName(p, live) : null;
   return who ? { ...p, title: `${who} ${m[2]}` } : p;
 }
+
+// The agent a "<name> finished" notification is about, or null: Herdr's own for a finish you
+// weren't looking at, and the tab bar's for a background session (mods/my-tabs ring) say so.
+// Read before retitle, which keeps the "finished".
+export function finishedAgent(p) {
+  if (!/ finished$/.test(String(p?.title ?? "")) || p?.action?.name !== "agent.focus") return null;
+  return p.action.args?.terminal || null;
+}

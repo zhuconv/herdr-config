@@ -10,9 +10,12 @@ const WAITING = new Set(["done", "blocked"]);
 
 // The agent to go to, or null. The focused one is skipped while you are looking at it.
 // When pressed from another app (Raycast's "waiting away"), it may be the one that rang.
-export function pickWaiting(list, skipFocused = true) {
+// quiet: the addresses in the Agents list's Bg group (mods/my-agents), whose finish doesn't
+// ring, so it isn't waiting for you either; needing you still is.
+export function pickWaiting(list, skipFocused = true, quiet = new Set()) {
   let best = null;
   for (const a of list ?? []) {
+    if (a.status === "done" && quiet.has(a.address)) continue;
     if (WAITING.has(a.status) && !(skipFocused && a.focused) && (!best || a.seq > best.seq)) best = a;
   }
   return best;

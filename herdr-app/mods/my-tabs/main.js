@@ -13,7 +13,7 @@ import { paneBox, rings, strips } from "./glow.js";
 import { Jobs, attachedTo, fromRecord, fromNote, matches } from "./jobs.js";
 import { Recent } from "./recent.js";
 import { openPeek } from "./peek.js";
-import { tabsOf, agentKeys, withBackground, tabProject, tabGroups, nthTab, replacement, dropZone, withDirColors, place, withGroup, shortPath, ownerOf, starters, LOCAL_KEY } from "./projects.js";
+import { tabsOf, agentKeys, withBackground, tabProject, tabGroups, nthTab, replacement, dropZone, withDirColors, place, withGroup, shortPath, ownerOf, starters, LOCAL_KEY, inBg, toastRings } from "./projects.js";
 import { mergeLayout, swapOrder, localId } from "./layoutdoc.js";
 import { CHECK_EVERY, HOLD, HeldNotice, readyKey, installedKey, about, notice } from "./updatecheck.js";
 import { openReport, reportView } from "./updateview.js";
@@ -449,7 +449,10 @@ export default class Tabs extends View {
   ring(key, kind) {
     const terms = this.termsOf(key);
     if (!terms.length) return;
-    if (settings()?.sounds?.enabled !== false) playSound(kind);
+    // In the Agents list's Bg group (projects.js inBg): a finish makes no sound and no toast.
+    if (kind === "done" && terminals().some((x) => terms.includes(x.address) && inBg(x.labels))) return;
+    // A finish's sound comes with its toast (mods/my-toast) while Herdr's own is silent.
+    if (settings()?.sounds?.enabled !== false && !(kind === "done" && toastRings(settings()))) playSound(kind);
     if (terms.some((t) => this.looking(t))) return;
     const p = panes().find((x) => x.terminal === terms[0]);
     const space = spaces().find((s) => (s.tabs ?? []).some((x) => x.id === p?.tab));
@@ -791,8 +794,10 @@ export default class Tabs extends View {
 
   // Background sessions count too: their ending's place among Herdr's (withJob).
   goWaiting(cx, away) {
-    const list = withBackground(agents(), { panes: panes(), spaces: spaces(), terminals: terminals(), keys: agentKeys(shared("new-menu.agents")) });
-    const a = pickWaiting(list.map((x) => this.withJob(x)), !away);
+    const terms = terminals();
+    const list = withBackground(agents(), { panes: panes(), spaces: spaces(), terminals: terms, keys: agentKeys(shared("new-menu.agents")) });
+    const quiet = new Set(terms.filter((x) => inBg(x.labels)).map((x) => x.address));
+    const a = pickWaiting(list.map((x) => this.withJob(x)), !away, quiet);
     if (a) {
       run("pane.focus", { pane: a.pane });
       this.glow(cx, a.pane);

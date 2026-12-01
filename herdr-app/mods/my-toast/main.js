@@ -6,11 +6,17 @@
 // finishes or needs you, Herdr's toast calls it by its hc name or its program ("Claude Code
 // finished"). This one calls it what the Agents list (mods/my-agents) does (names.js): a tab
 // someone named, else the session's own title. If that fails, Herdr's words stay.
+// my-toast: a finish rings here. Herdr's own done sound is a silent file (settings.json
+// sounds.done, projects.js SILENT), so this plays Herdr's done sound (done.mp3, from herdr-app's
+// assets/sounds, Apache-2.0: done.mp3.LICENSE) as the toast opens. Herdr opens one for every
+// finish you weren't looking at, also while its window is in the back. An agent in the Agents
+// list's Bg group (projects.js inBg) gets neither: the toast closes before it shows.
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, run, theme, agents, panes, spaces } from "herdr";
-import { retitle } from "./names.js";
+import { props, closeOverlay, run, theme, agents, panes, spaces, terminals, settings, playSound } from "herdr";
+import { retitle, finishedAgent } from "./names.js";
+import { inBg, toastRings, DONE_SOUND } from "./projects.js";
 
 function shown() {
   const p = props() ?? {};
@@ -20,7 +26,20 @@ function shown() {
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
 export default class Toast extends View {
+  init() {
+    const p = props() ?? {};
+    const agent = finishedAgent(p);
+    if (!agent) return;
+    if (inBg(terminals().find((x) => x.address === agent)?.labels)) {
+      this.quiet = true;
+      closeOverlay(p.overlay);
+    } else if (toastRings(settings())) {
+      playSound(DONE_SOUND);
+    }
+  }
+
   render(cx) {
+    if (this.quiet) return div();
     const t = theme();
     const p = shown();
     const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(p.body ?? "");
