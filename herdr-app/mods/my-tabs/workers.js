@@ -5,10 +5,27 @@
 // asks first (ask.js), and its "End all" ends everything running under it too.
 // No imports: reopen.js and the node tests use it as well.
 
+// A shell hcs (~/.zshrc) opened: the other machine's side of the pane it was typed in, whose
+// terminal is its hc parent (label hcs). It ends with that terminal, so it is part of the
+// pane, not a worker; what runs in it can be one.
+export const isHcsShell = (t) => Boolean(t?.labels?.hcs);
+
+// `addrs` and the hcs shells under them (and under those): what closes together.
+export function withHcsShells(all, addrs) {
+  const set = new Set(addrs ?? []);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const t of all ?? []) {
+      if (t.state === "live" && isHcsShell(t) && set.has(t.parent) && !set.has(t.address)) { set.add(t.address); grew = true; }
+    }
+  }
+  return [...set];
+}
+
 // Of `addrs`, the workers.
 export function workersOf(all, addrs) {
   const by = new Map((all ?? []).map((t) => [t.address, t]));
-  return new Set((addrs ?? []).filter((a) => by.get(by.get(a)?.parent)?.state === "live"));
+  return new Set((addrs ?? []).filter((a) => !isHcsShell(by.get(a)) && by.get(by.get(a)?.parent)?.state === "live"));
 }
 
 // Every live terminal under `addrs`: their children, those children's, and so on, deepest

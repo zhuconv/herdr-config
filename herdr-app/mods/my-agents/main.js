@@ -179,9 +179,12 @@ export default class Agents extends View {
     run(`my-tabs.peek ${addr}`);
   }
 
-  // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
+  // Live sub-agents of `addr`, depth first, each with the tree lines in front of it. A shell hcs
+  // opened from it (label hcs) is the other machine's side of its pane, not a sub-agent: what
+  // runs under that shell shows in its place.
   tree(all, addr, lead = []) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
+    const kidsOf = (a) => all.filter((k) => k.parent === a && k.state === "live").flatMap((k) => (k.labels?.hcs ? kidsOf(k.address) : [k]));
+    const kids = kidsOf(addr);
     return kids.flatMap((k, i) => {
       const last = i === kids.length - 1;
       return [
