@@ -8,6 +8,9 @@ ITEMS=(
   "herdr-app/settings.json|$H/settings.json"
   "herdr-app/programs.json|$H/programs.json"
   "herdr-app/my-icons/|$H/my-icons/"
+  # Hack 3.003, the terminal font settings.json names: neither macOS nor Herdr has it (Herdr would
+  # fall back to its own JetBrains Mono). Herdr loads the fonts in this folder.
+  "herdr-app/fonts/|$H/fonts/"
   "herdr-app/layouts/my-main.json|$H/layouts/my-main.json"
   "herdr-app/themes/warp-dracula.json|$H/themes/warp-dracula.json"
   "herdr-app/mods/my-tabs/|$H/mods/my-tabs/"

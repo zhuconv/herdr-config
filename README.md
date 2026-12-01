@@ -158,6 +158,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | Path | Role |
 |---|---|
 | `herdr-app/keys.json`, `settings.json`, `programs.json`, `themes/` | Keybindings, font/zoom/theme (`option_as_alt: "on"` so `⌥1–⌥9` works under CJK IMEs), and custom program icons. |
+| `herdr-app/fonts/` | Hack 3.003, the terminal font `settings.json` names (MIT and Bitstream Vera licenses, `Hack-LICENSE.md`). Neither macOS nor Herdr ships it; without it Herdr falls back to JetBrains Mono. |
 | `herdr-app/layouts/my-main.json` | Layout *my-main*: soft blue-gray focus border, compact sidebar (`my-chrome` → `my-projects` → `my-agents`), custom headers, and menus. |
 | `herdr-app/mods/my-projects/` | Cross-machine Projects panel, `optwatch.c` (`⌥` badge helper), and `title.js` (ActivityWatch window titles). |
 | `herdr-app/mods/my-tabs/` | Project-scoped tab bar, drag-to-split (`layoutdoc.js`), tab-to-session rename (`rename.js`), reopen & exited-agent resume (`reopen.js`), safe manager close (`ask.js`, `workers.js`), `⌘G` target layout (`waiting.js`, `glow.js`), background job watcher (`jobs.js`), and automatic update checks (`updatecheck.js`). |

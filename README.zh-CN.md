@@ -158,6 +158,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | 路径 | 职责说明 |
 |---|---|
 | `herdr-app/keys.json`、`settings.json`、`programs.json`、`themes/` | 快捷键、字体/缩放/主题（开启 `option_as_alt: "on"` 避免中文输入法拦截 `⌥1–⌥9`）及 Codex 等自定义图标。 |
+| `herdr-app/fonts/` | `settings.json` 指定的终端字体 Hack 3.003（MIT 与 Bitstream Vera 许可，见 `Hack-LICENSE.md`）。macOS 和 Herdr 都不自带它；缺了它，Herdr 会改用自带的 JetBrains Mono。 |
 | `herdr-app/layouts/my-main.json` | 主布局 *my-main*：灰蓝焦点框、精简侧边栏（`my-chrome` → `my-projects` → `my-agents`）、自定义窗格头与右键菜单。 |
 | `herdr-app/mods/my-projects/` | 跨机器 Projects 面板、`optwatch.c`（`⌥` 键编号提示辅助程序）及 `title.js`（ActivityWatch 窗口标题同步）。 |
 | `herdr-app/mods/my-tabs/` | 单项目标签栏、无闪烁合并分屏（`layoutdoc.js`）、Tab 改名同步会话名（`rename.js`）、关闭恢复与退出重连（`reopen.js`）、关闭 Manager 确认（`ask.js`、`workers.js`）、`⌘G` 定位计算（`waiting.js`、`glow.js`）、后台任务监听（`jobs.js`）及升级自检（`updatecheck.js`）。 |
