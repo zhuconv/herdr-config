@@ -64,6 +64,7 @@ if [ "${1:-}" = "--remote" ]; then
   for s in hc-workers hc-find; do
     hc exec --on "$m" -- rm -rf ".agents/skills/$s"
     for f in "agent-plugin/shared/skills/$s"/*; do
+      [ -f "$f" ] || continue # files only: not a __pycache__ that running find.py here left
       hc file write --on "$m" ".agents/skills/$s/${f##*/}" <"$f" >/dev/null
     done
     hc exec --on "$m" -- sh -c 'd=$HOME/.claude/skills/$1; mkdir -p "${d%/*}"
