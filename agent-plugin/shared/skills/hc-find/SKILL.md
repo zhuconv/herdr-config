@@ -26,7 +26,7 @@ For each session the name fits, it prints:
 2. **Read what the user asked about.**
    - `--screen`: what it is doing right now, mid-turn included. With the address, `hc read <address>` shows the same screen.
    - `--read`: what it said and did, finished turns only. For agy, errors (such as a used-up quota) and compactions show too.
-     A forked agy conversation has no transcript, only agy's database, so only `--screen` reads it.
+     A forked agy conversation has no transcript (agy keeps a fork only in its database): `--read` reads it from that database.
    - More of the transcript: it is JSONL on that machine. Use `hc exec --on <machine> -- grep …`, or `hc file read --on <machine> <path> --offset … --limit …`.
 3. **Writing to it** (`hc send`, `hc keys`) is for when the user asks you to. Use the address from step 1.
 

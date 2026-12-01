@@ -337,52 +337,47 @@ def turns(path, n, offset):
     (the caller's clock). agy's errors (ERROR_MESSAGE, such as a quota running out) and
     compactions (CHECKPOINT) show where they came."""
     codex = os.path.basename(path).startswith("rollout-")
-    agy = os.path.basename(path) in ("transcript_full.jsonl", "transcript.jsonl")
+    agy = os.path.basename(path) in ("transcript_full.jsonl", "transcript.jsonl") or path.endswith(".db")
     msgs, steps = [], 0
-    with open(path, errors="replace") as f:
-        for line in f:
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            role = text = None
-            ts = d.get("timestamp")
-            if agy:
-                k, c, ts = d.get("type"), d.get("content"), d.get("created_at")
-                c = c if isinstance(c, str) else ""
-                if k == "USER_INPUT":
-                    asked = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", c, re.S)
-                    role, text = "user", asked.group(1) if asked else c
-                elif k == "PLANNER_RESPONSE":
-                    role, text = "assistant", c
-                    steps += len(d.get("tool_calls") or [])
-                elif k == "ERROR_MESSAGE":
-                    role, text = "error", str(d.get("error") or c or "(no message)")
-                elif k == "CHECKPOINT":
-                    role, text = "compacted", "(the conversation was compacted here: agy goes on from a summary of the turns above)"
-            elif codex:
-                p = d.get("payload") or {}
-                if d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
-                    role = p["role"]
-                    text = "\n".join(c.get("text", "") for c in p.get("content") or []
-                                     if isinstance(c, dict) and c.get("type") in ("input_text", "output_text"))
-                elif d.get("type") == "response_item" and str(p.get("type", "")).endswith("call"):
-                    steps += 1
-            elif d.get("type") in ("user", "assistant") and not d.get("isSidechain") and not d.get("isMeta"):
-                role = d["type"]
-                c = (d.get("message") or {}).get("content")
-                if isinstance(c, str):
-                    text = c
-                elif isinstance(c, list):
-                    text = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
-                    steps += sum(1 for x in c if isinstance(x, dict) and x.get("type") == "tool_use")
-            if not role or not text or not text.strip() or (role == "user" and noise(text)):
-                continue
-            steps = 0
-            if role == "assistant" and msgs and msgs[-1][0] == "assistant":
-                msgs[-1][2] += "\n\n" + text.strip()
-            else:
-                msgs.append([role, ts, text.strip()])
+    for d in records(path):
+        role = text = None
+        ts = d.get("timestamp")
+        if agy:
+            k, c, ts = d.get("type"), d.get("content"), d.get("created_at")
+            c = c if isinstance(c, str) else ""
+            if k == "USER_INPUT":
+                asked = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", c, re.S)
+                role, text = "user", asked.group(1) if asked else c
+            elif k == "PLANNER_RESPONSE":
+                role, text = "assistant", c
+                steps += len(d.get("tool_calls") or [])
+            elif k == "ERROR_MESSAGE":
+                role, text = "error", str(d.get("error") or c or "(no message)")
+            elif k == "CHECKPOINT":
+                role, text = "compacted", "(the conversation was compacted here: agy goes on from a summary of the turns above)"
+        elif codex:
+            p = d.get("payload") or {}
+            if d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
+                role = p["role"]
+                text = "\n".join(c.get("text", "") for c in p.get("content") or []
+                                 if isinstance(c, dict) and c.get("type") in ("input_text", "output_text"))
+            elif d.get("type") == "response_item" and str(p.get("type", "")).endswith("call"):
+                steps += 1
+        elif d.get("type") in ("user", "assistant") and not d.get("isSidechain") and not d.get("isMeta"):
+            role = d["type"]
+            c = (d.get("message") or {}).get("content")
+            if isinstance(c, str):
+                text = c
+            elif isinstance(c, list):
+                text = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+                steps += sum(1 for x in c if isinstance(x, dict) and x.get("type") == "tool_use")
+        if not role or not text or not text.strip() or (role == "user" and noise(text)):
+            continue
+        steps = 0
+        if role == "assistant" and msgs and msgs[-1][0] == "assistant":
+            msgs[-1][2] += "\n\n" + text.strip()
+        else:
+            msgs.append([role, ts, text.strip()])
     users = [i for i, m in enumerate(msgs) if m[0] == "user"]
     start = users[-n] if len(users) >= n else 0
     if start:
@@ -426,6 +421,110 @@ def on(t, *args):
     return out
 
 
+# ---- agy's database ---------------------------------------------------------------------------
+# agy writes no transcript for a fork (its /fork, or Herdr's or the phone's Fork), not even for the
+# steps it takes later: it keeps the conversation only in its database, conversations/<id>.db, a
+# protobuf message per step. agy_db reads those steps as the records its transcript would have
+# (the fields turns() reads), as the phone hub does (mobile/hub/remote.py, agy_record). The numbers
+# are agy's own CortexStepType ones.
+
+AGY_TYPES = {14: "USER_INPUT", 15: "PLANNER_RESPONSE", 17: "ERROR_MESSAGE", 23: "CHECKPOINT",
+             101: "SYSTEM_MESSAGE", 132: "GENERIC"}
+
+
+def pb_varint(b, i):
+    x = s = 0
+    while True:
+        c = b[i]
+        i += 1
+        x |= (c & 0x7f) << s
+        s += 7
+        if c < 0x80:
+            return x, i
+
+
+def pb_all(b, f):
+    """Every value of field f in protobuf message b (an int for a varint, else bytes); none when
+    b isn't one."""
+    got, i = [], 0
+    if not isinstance(b, (bytes, bytearray)):
+        return got
+    try:
+        while i < len(b):
+            key, i = pb_varint(b, i)
+            k, w = key >> 3, key & 7
+            if w == 0:
+                v, i = pb_varint(b, i)
+            elif w == 2:
+                n, i = pb_varint(b, i)
+                v, i = b[i:i + n], i + n
+            elif w in (1, 5):
+                v, i = b[i:i + (8 if w == 1 else 4)], i + (8 if w == 1 else 4)
+            else:
+                return []
+            if k == f:
+                got.append(v)
+    except IndexError:
+        return []
+    return got
+
+
+def pb_at(b, *path):
+    """The value at a path of field numbers (the first of each), or None."""
+    for f in path:
+        got = pb_all(b, f)
+        if not got:
+            return None
+        b = got[0]
+    return b
+
+
+def pb_text(b):
+    return b.decode("utf-8", "replace") if isinstance(b, (bytes, bytearray)) else ""
+
+
+def agy_db(db):
+    """An agy conversation's steps from its database, read only, as transcript records. While agy
+    has it open, its newest steps are in the write-ahead log (taken in through agy's -shm file);
+    with no log, the file is read as it stands (immutable), writing nothing beside it."""
+    import sqlite3
+    from urllib.parse import quote
+    mode = "mode=ro" if os.path.exists(db + "-wal") else "mode=ro&immutable=1"
+    con = sqlite3.connect("file:%s?%s" % (quote(db), mode), uri=True, timeout=2)
+    try:
+        rows = con.execute("select idx, step_payload from steps order by idx").fetchall()
+    finally:
+        con.close()
+    for idx, payload in rows:
+        kind, secs = pb_at(payload, 1), pb_at(payload, 5, 1, 1)
+        r = {"step_index": idx, "type": AGY_TYPES.get(kind, "STEP_%s" % kind),
+             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(secs)) if isinstance(secs, int) else None}
+        if kind == 14:
+            r["content"] = pb_text(pb_at(payload, 19, 2))
+        elif kind == 15:
+            p = pb_at(payload, 20)
+            r["content"] = pb_text(pb_at(p, 1))
+            r["tool_calls"] = [{"name": pb_text(pb_at(c, 2))} for c in pb_all(p, 7)]
+        elif kind == 17:
+            r["error"] = pb_text(pb_at(payload, 24, 3, 2))
+        yield r
+
+
+def records(path):
+    """A transcript's records, one a line; for an agy conversation kept only in its database (a
+    fork: path is conversations/<id>.db), its steps from there."""
+    if path.endswith(".db"):
+        for r in agy_db(path):
+            yield r
+        return
+    with open(path, errors="replace") as f:
+        for line in f:
+            try:
+                yield json.loads(line)
+            except ValueError:
+                continue
+
+
 # ---- output -----------------------------------------------------------------------------------
 
 def ago(s):
@@ -458,8 +557,8 @@ def show(t, ts):
         age = datetime.datetime.now().timestamp() - info["mtime"]
         print("  transcript  %s:%s  (%.1f MB, written %s ago)" % (machine, info["transcript"], info["size"] / 1e6, ago(age)))
     elif info.get("db"):
-        print("  transcript  none: agy keeps this conversation only in its database, %s:%s, as it does a"
-              " fork; --screen still reads it" % (machine, info["db"]))
+        print("  transcript  none: agy keeps this conversation only in its database, as it does a fork;"
+              " --read reads it there, %s:%s" % (machine, info["db"]))
     elif "claude" in prog or "codex" in prog or is_agy(prog):
         print("  transcript  not found (no session id for it); --screen still reads it")
     return info
@@ -508,13 +607,11 @@ def main(argv):
         code, out, err = hc(["read", t["address"], "--lines", str(screen)])
         print("Its screen, with %d lines above:\n\n%s" % (screen, (out or err).rstrip()))
     if read is not None:
-        if info.get("db"):
-            sys.exit("No transcript to --read: agy keeps this conversation only in its database, as it does a fork. --screen shows it.")
-        if not info.get("transcript"):
+        if not info.get("transcript") and not info.get("db"):
             sys.exit("No transcript found to --read; --screen shows it.")
         offset = time.localtime().tm_gmtoff // 60
         print("Its last %d turns:\n" % read)
-        print(on(t, "--turns", info["transcript"], str(read), str(offset)), end="")
+        print(on(t, "--turns", info.get("transcript") or info["db"], str(read), str(offset)), end="")
 
 
 if __name__ == "__main__":
