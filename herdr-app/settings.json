@@ -4,7 +4,6 @@
     "enabled": true,
     "done": "mods/my-toast/silent.wav"
   },
-  "font": "Hack",
   "font_size": 16,
   "font_weight": 500,
   "font_ligatures": false,
@@ -13,5 +12,6 @@
   "terminal_scroll_speed": 1,
   "minimum_contrast": 1,
   "option_as_alt": "on",
-  "theme": "warp-dracula"
+  "theme": "warp-dracula",
+  "font": "Hack"
 }

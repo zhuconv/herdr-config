@@ -4,11 +4,14 @@
 // only when it needs you, and (by priority) waits in Needs you then. Its finishing makes no sound
 // or toast (mods/my-toast), ⌘G passes it by (mods/my-tabs waiting.js), and the phone stays quiet
 // (mobile/hub/push.js): all of them read its terminal's label (projects.js BG).
+// my-agents: drag a pinned agent onto another to reorder Pinned; the order holds still after
+// that, whatever their states (pins.js).
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, hc } from "herdr";
 import { agentKeys, withBackground, sessionTitle, projectOf, starters, filedPane, LOCAL_KEY, BG, inBg } from "./projects.js";
+import { PIN_ORDER, placeOf, byPlace, newPlaces } from "./pins.js";
 
 // my-agents: background sessions too (`claude attach` to one), which Herdr's agents() leaves
 // out: projects.js withBackground (a copy of mods/my-projects/model.js).
@@ -27,6 +30,13 @@ function find(node, id) {
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
+
+// The focused pane's border color, which the Projects panel (mods/my-projects) draws its drag
+// lines in too.
+function ringColor(t) {
+  const c = find(layout(), "main")?.content?.pane?.focus?.color;
+  return (c && (t[c] ?? c)) || t.ring || t.accent;
+}
 
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
 function toggleSidebar() {
@@ -96,7 +106,75 @@ export default class Agents extends View {
     this.migratingPins = new Set();
     // Bg moves asked for (address -> in Bg), shown until the core echoes the label.
     this.bgWant = new Map();
+    // A pinned agent dragged in Pinned ({ address, x, y, moved }): it counts once the pointer
+    // has gone 4 px, so a click stays a click. over: the pinned agent under the pointer; hit:
+    // the one the pointer event now going up the tree passed through.
+    this.drag = null;
+    this.over = null;
+    this.hit = null;
+    // Places a drop just gave (address -> place; null: none), shown until the labels come back.
+    this.pinWant = new Map();
+    this.pinView = []; // Pinned as drawn: addresses, in order
+    this.places = new Map(); // and each one's place
     cx.timer.every(30000, (cx) => cx.notify());
+  }
+
+  // Writes pinned agents' places ([address, place]; null clears one). A failed write puts that
+  // agent back where it was.
+  setPlaces(entries, cx) {
+    for (const [address, place] of entries) {
+      this.pinWant.set(address, place);
+      cx.spawn(async (cx) => {
+        let ok = false;
+        try { ok = (await hc(["label", address, `${PIN_ORDER}=${place ?? ""}`])).code === 0; } catch {}
+        if (!ok && this.pinWant.get(address) === place) {
+          this.pinWant.delete(address);
+          cx.notify();
+        }
+      });
+    }
+  }
+
+  // ---- dragging in Pinned (as the Projects panel drags its project rows)
+
+  press(address, e) {
+    this.drag = { address, x: e.position.x, y: e.position.y, moved: false };
+    this.over = null;
+  }
+
+  // The pointer moved over the list. The pinned agent it passed through on the way said which.
+  dragMove(e, cx) {
+    const hit = this.hit, d = this.drag;
+    this.hit = null;
+    if (!d) return;
+    if (!d.moved && Math.abs(e.position.x - d.x) + Math.abs(e.position.y - d.y) < 4) return;
+    const was = d.moved ? this.target() : undefined;
+    d.moved = true;
+    this.over = hit;
+    if (this.target() !== was) cx.notify();
+  }
+
+  // The pinned agent whose place the dragged one would take.
+  target() {
+    const d = this.drag, o = this.over;
+    return d?.moved && o && o !== d.address && this.pinView.includes(o) ? o : null;
+  }
+
+  // The release: the dragged agent takes the place of the one it's over, or nothing changes.
+  drop(cx) {
+    const d = this.drag, to = this.target();
+    this.drag = null;
+    this.over = null;
+    if (!d) return;
+    if (to) this.setPlaces(newPlaces(this.pinView, d.address, to, (a) => this.places.get(a) ?? Infinity), cx);
+    cx.notify();
+  }
+
+  cancel(cx) {
+    if (!this.drag) return;
+    this.drag = null;
+    this.over = null;
+    cx.notify();
   }
 
   // In the Bg group: its terminal's label (projects.js BG), or the move just asked for.
@@ -306,6 +384,9 @@ export default class Agents extends View {
     const paneList = panes(), spaceList = spaces(), all = terminals();
     const termOf = new Map(all.map((x) => [x.address, x]));
     for (const [addr, on] of this.bgWant) if (!termOf.has(addr) || inBg(termOf.get(addr).labels) === on) this.bgWant.delete(addr);
+    for (const [addr, place] of this.pinWant) {
+      if (!termOf.has(addr) || placeOf(termOf.get(addr).labels?.[PIN_ORDER]) === placeOf(place)) this.pinWant.delete(addr);
+    }
     let list = withBackground(agents(), { panes: paneList, spaces: spaceList, terminals: all, keys: agentKeys(shared("new-menu.agents")) });
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     this.migratePins(all);
@@ -327,7 +408,11 @@ export default class Agents extends View {
     const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0))]));
     const rankOf = (a) => urgency.get(a.address);
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
-    const pinned = list.filter((a) => a.pinned);
+    // my-agents: Pinned in its dragged order (pins.js), not by state.
+    const placeNow = (a) => placeOf(this.pinWant.has(a.address) ? this.pinWant.get(a.address) : termOf.get(a.address)?.labels?.[PIN_ORDER]);
+    const pinned = byPlace(list.filter((a) => a.pinned), placeNow);
+    this.pinView = pinned.map((a) => a.address);
+    this.places = new Map(pinned.map((a) => [a.address, placeNow(a)]));
     // Bg: what's in it, unless it needs you; a pinned one stays with Pinned.
     const quiet = (a) => !a.pinned && this.isBg(a, termOf) && !(byPriority && rankOf(a) === RANK.blocked);
     const bg = list.filter(quiet);
@@ -388,6 +473,8 @@ export default class Agents extends View {
       return [a.address, tab ? title(many ? { ...tab, named: false } : tab, many ? a : leads.get(a.tab)) : (sessionTitle(a) || a.program?.name || "")];
     }));
     const label = (a) => labels.get(a.address);
+    // While a pinned agent is dragged, rows don't light up or show their buttons under the pointer.
+    const dragging = Boolean(this.drag?.moved);
     const detail = new Map(list.map(a => [a.address, /^\d+$/.test(label(a)) ? null : label(a)]));
     const seen = {};
     for (const a of list) { const k = `${a.space_name}\u0000${detail.get(a.address) ?? ""}`; seen[k] = (seen[k] ?? 0) + 1; }
@@ -426,9 +513,13 @@ export default class Agents extends View {
         .cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .tooltip(isPinned ? "Unpin" : "Pin to the top")
+        // Pressing it starts no drag.
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => {
           cx.stop_propagation();
           run("terminal.pin", { terminal: a.address, pinned: !isPinned });
+          // Unpinned, it gives up its place: pinned again, it starts at the bottom.
+          if (isPinned && this.places.get(a.address) !== Infinity) this.setPlaces([[a.address, null]], cx);
           // The row moves away from under the pointer, and no hover-out comes.
           this.hovered = null;
           cx.notify();
@@ -444,6 +535,7 @@ export default class Agents extends View {
         .cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .tooltip(inGroup ? "Out of Bg: alerts as before" : "Move to Bg: alerts only when it needs you")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => {
           cx.stop_propagation();
           this.setBg(a.address, !inGroup, cx);
@@ -467,13 +559,16 @@ export default class Agents extends View {
         .gap(9)
         .when(picked ? a.address === picked : a.focused, (el) => el.bg(t.selected))
         .cursor_pointer()
-        .hover((s) => s.bg(t.hover))
+        .when(!dragging, (el) => el.hover((s) => s.bg(t.hover)))
         .on_hover((on, cx) => {
           if (on) this.hovered = a.address;
           else if (this.hovered === a.address) this.hovered = null;
           cx.notify();
         })
-        .on_click(() => run("pane.focus", { pane: a.pane }))
+        // my-agents: a pinned row is dragged from a press on it (see pinBlock).
+        .when(isPinned, (el) => el.on_mouse_down("left", (e) => this.press(a.address, e)))
+        // A release that ends a drag isn't a click.
+        .on_click(() => { if (!this.drag?.moved) run("pane.focus", { pane: a.pane }); })
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
@@ -485,8 +580,8 @@ export default class Agents extends View {
           .when(Boolean(project), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${project}`))))
         .when(Boolean(machine), el => el.child(div().flex_none().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
-        .when(this.hovered === a.address, el => el.child(h_flex().flex_none().gap(2).items_center().child(bell).child(pin)))
-        .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
+        .when(this.hovered === a.address && !dragging, el => el.child(h_flex().flex_none().gap(2).items_center().child(bell).child(pin)))
+        .when((this.hovered !== a.address || dragging) && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
         .child(this.status(t, a, byPriority && !isPinned));
     };
 
@@ -528,9 +623,22 @@ export default class Agents extends View {
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
     };
+    // my-agents: a pinned agent and its workers, in one box: where a drag lands. The dragged one
+    // fades while it has somewhere to go, and a line says where: under the agent it's over when
+    // coming from above, over it from below (as in the Projects panel).
+    const ring = ringColor(t), to = this.target(), from = this.pinView.indexOf(this.drag?.address);
+    const pinBlock = (a, i) => {
+      const at = this.pinView.indexOf(a.address);
+      return v_flex().id(`pin-block-${a.address}`).relative().flex_none()
+        .on_mouse_move(() => { if (this.drag) this.hit = a.address; })
+        .when(this.drag?.address === a.address && to !== null, (el) => el.opacity(0.5))
+        .children(withKids(a, i))
+        .when(to === a.address, (el) => el.child(div().absolute().left(0).right(0).h(2).rounded(1).bg(ring)
+          .when(from < at, (l) => l.bottom(0)).when(from > at, (l) => l.top(0))));
+    };
     const rows = collapsed
       ? list.flatMap(withKids)
-      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
+      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.id === "pinned" ? g.members.map(pinBlock) : g.members.flatMap(withKids))]);
 
     return v_flex()
       .size_full()
@@ -565,7 +673,14 @@ export default class Agents extends View {
       .when(list.length === 0 && !collapsed, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
-      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows))
+      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always")
+        // my-agents: drags in Pinned. Each pinned box notes that the pointer is over it (this.hit)
+        // before this hears the move; let go anywhere else, or outside the list, nothing changes.
+        .on_mouse_move((e, cx) => this.dragMove(e, cx))
+        .on_mouse_up("left", (_e, cx) => this.drop(cx))
+        .on_hover((inside, cx) => { if (!inside) this.cancel(cx); })
+        .on_mouse_down("left", (_e, cx) => { if (this.drag?.moved) this.cancel(cx); })
+        .children(rows))
       .when(collapsed, (el) =>
         el.child(
           h_flex()
