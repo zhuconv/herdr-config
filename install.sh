@@ -13,10 +13,15 @@
 #   ./install.sh --remote <machine>   (a machine from `hc machine ls`)
 # puts the hook on that machine, so Claude, Codex and Antigravity (agy) sessions running there in
 # Herdr terminals fill their ⌃Tab cards too (codex there runs --no-daemon in them, and Codex is
-# asked to trust the hook; agy's terminals take their conversation's name), the hc-workers and
-# hc-find skills, so an agent there can be a manager and find a session by its name, the short
-# command names, and the shell layer for Herdr panes (herdr-shell/, through its own install-server).
-# It needs python3 there, and zsh 5.8+ for the shell layer.
+# asked to trust the hook; agy's terminals take their conversation's name). It also brings agy
+# itself where it's missing (its first start asks to sign in), the hc-workers and hc-find skills,
+# so an agent there can be a manager and find a session by its name, the short command names, the
+# skills this Mac has (zhuconv/viberesearch's bootstrap and zenius's skill, or this Mac's copies
+# where the bootstrap can't run), and the shell layer for Herdr panes (herdr-shell/, through its
+# own install-server). Last, it checks the machine against this Mac. It needs python3 there, and
+# zsh 5.8+ for the shell layer.
+#   ./install.sh --remote --all
+# refreshes this Mac's skills with the bootstrap first, then does that for every machine hc lists.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -43,21 +48,82 @@ trust_on() { # machine
   esac
 }
 
+# ./install.sh --remote --all: this Mac's skills first, from viberesearch's bootstrap, since the
+# machines that can't run it get this Mac's copies and every machine is checked against this Mac.
+# Then every machine `hc machine ls` shows as connected, side by side; each one's output follows
+# once all are done.
+if [ "${1:-}" = "--remote" ] && [ "${2:-}" = "--all" ]; then
+  logs=$(mktemp -d)
+  trap 'rm -rf "$logs"' EXIT
+  if npx --yes github:zhuconv/viberesearch >"$logs/bootstrap.log" 2>&1; then
+    echo "This Mac: skills refreshed (viberesearch's bootstrap)."
+  else
+    tail -20 "$logs/bootstrap.log"
+    echo "This Mac: viberesearch's bootstrap failed (above), so no machine was touched." >&2
+    exit 1
+  fi
+  started="" off="" failed=""
+  while read -r name status; do
+    if [ "$status" = connected ]; then
+      ./install.sh --remote "$name" >"$logs/$name.log" 2>&1 &
+      started="$started $name:$!"
+    else
+      off="$off $name"
+    fi
+  done < <(hc machine ls --json | python3 -c 'import json, sys
+for m in json.load(sys.stdin)["machines"]: print(m["name"], m.get("state", ""))')
+  if [ -z "$started$off" ]; then
+    echo "hc lists no machines here (hc machine ls)." >&2
+    exit 1
+  fi
+  for job in $started; do
+    wait "${job##*:}" || failed="$failed ${job%%:*}"
+  done
+  for job in $started; do
+    echo "======== ${job%%:*}"
+    cat "$logs/${job%%:*}.log"
+  done
+  echo
+  [ -z "$off" ] || echo "Not connected, so left out:$off. Run ./install.sh --remote <machine> once it is."
+  [ -z "$failed" ] || echo "Not all in place on:$failed (see above)."
+  [ -z "$off$failed" ] || exit 1
+  echo "Every machine is set up and checked against this Mac."
+  exit 0
+fi
+
 if [ "${1:-}" = "--remote" ]; then
-  m=${2:?usage: ./install.sh --remote <machine>}
-  hc file write --on "$m" .local/bin/agent-note <agent-plugin/shared/agent-note >/dev/null
-  hc file write --on "$m" .local/bin/agy-edit-guard <agent-plugin/antigravity/edit-guard.py >/dev/null
-  hc file write --on "$m" .local/bin/artifact-site-mcp <agent-plugin/shared/artifact-site-mcp >/dev/null
-  hc file write --on "$m" .local/bin/artifact-md <agent-plugin/shared/artifact-md >/dev/null
+  m=${2:?usage: ./install.sh --remote <machine>, or --remote --all}
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  : >"$tmp/sent"
+  problems=""
+  send() { # <path there, from its home> <file here>: copies it, and lists it for the check at the end
+    hc file write --on "$m" "$1" <"$2" >/dev/null
+    printf '%s|%s\n' "$1" "$2" >>"$tmp/sent"
+  }
+  # The Antigravity CLI (agy) where it's missing, first, so the steps below set it up too
+  # (agent-plugin/antigravity/install-agy.sh). Signing in is left to its first start.
+  hc exec --on "$m" --timeout 300 -- bash -c "$(cat agent-plugin/antigravity/install-agy.sh)" || problems="$problems, agy"
+  send .local/bin/agent-note agent-plugin/shared/agent-note
+  send .local/bin/agy-edit-guard agent-plugin/antigravity/edit-guard.py
+  send .local/bin/artifact-site-mcp agent-plugin/shared/artifact-site-mcp
+  send .local/bin/artifact-md agent-plugin/shared/artifact-md
   hc exec --on "$m" -- chmod +x .local/bin/agent-note .local/bin/agy-edit-guard .local/bin/artifact-site-mcp .local/bin/artifact-md
   hc exec --on "$m" -i -- python3 - <agent-plugin/claude/add-agent-note.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/codex/add-agent-note.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-agent-note.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-edit-guard.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/shared/add-artifact-site.py
+  # agy's status line, and the settings a server's agy has, with this Mac's model
+  # (agent-plugin/antigravity/add-server-settings.py).
+  send .config/antigravity/statusline.sh agent-plugin/antigravity/statusline.sh
+  hc exec --on "$m" -- chmod +x .config/antigravity/statusline.sh
+  hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-statusline.py
+  model=$(python3 -c 'import json, os; print(json.load(open(os.path.expanduser("~/.gemini/antigravity-cli/settings.json"))).get("model", ""))' 2>/dev/null || true)
+  hc exec --on "$m" -i -- python3 - "$model" <agent-plugin/antigravity/add-server-settings.py
   hc exec --on "$m" -- mkdir -p .local/share/agent-note
-  hc file write --on "$m" .local/share/agent-note/codex.sh <agent-plugin/codex/codex.sh >/dev/null
-  hc file write --on "$m" .local/bin/codex-hooks-trust <agent-plugin/codex/codex-hooks-trust >/dev/null
+  send .local/share/agent-note/codex.sh agent-plugin/codex/codex.sh
+  send .local/bin/codex-hooks-trust agent-plugin/codex/codex-hooks-trust
   hc exec --on "$m" -- chmod +x .local/bin/codex-hooks-trust
   hc exec --on "$m" -- sh -c "$ADD_RC" sh "$RC_LINE"
   trust_on "$m"
@@ -66,7 +132,7 @@ if [ "${1:-}" = "--remote" ]; then
     hc exec --on "$m" -- rm -rf ".agents/skills/$s"
     for f in "agent-plugin/shared/skills/$s"/*; do
       [ -f "$f" ] || continue # files only: not a __pycache__ that running find.py here left
-      hc file write --on "$m" ".agents/skills/$s/${f##*/}" <"$f" >/dev/null
+      send ".agents/skills/$s/${f##*/}" "$f"
     done
     hc exec --on "$m" -- sh -c 'd=$HOME/.claude/skills/$1; mkdir -p "${d%/*}"
       if [ -L "$d" ] || [ ! -e "$d" ]; then ln -sfn "../../.agents/skills/$1" "$d"
@@ -75,7 +141,7 @@ if [ "${1:-}" = "--remote" ]; then
   # Claude Code's mods in ~/.claude/mods, loaded by new sessions: the short command names, and
   # accounts (/auth, and the account tag on artifact links).
   (cd agent-plugin/claude/mods && find short-names accounts -type f ! -name .DS_Store ! -name tsconfig.json ! -path '*/.claude-plugin/types/*') | while read -r f; do
-    hc file write --on "$m" ".claude/mods/$f" <"agent-plugin/claude/mods/$f" >/dev/null
+    send ".claude/mods/$f" "agent-plugin/claude/mods/$f"
   done
   hc exec --on "$m" -- chmod +x .claude/mods/accounts/signin .claude/mods/accounts/token
   hc exec --on "$m" -i -- python3 - <agent-plugin/claude/add-mods.py
@@ -84,10 +150,12 @@ if [ "${1:-}" = "--remote" ]; then
   if [ -f "$table" ]; then
     hc exec --on "$m" -i -- sh -c 'umask 077; d=$HOME/.config/claude-accounts
       mkdir -p "$d" && cat >"$d/accounts.json" && chmod 600 "$d/accounts.json"' <"$table"
+    printf '%s|%s\n' .config/claude-accounts/accounts.json "$table" >>"$tmp/sent"
   fi
-  # Yours (artifact-site) skill and personal connection token, readable by its owner only.
+  # Yours (artifact-site) skill and personal connection token, readable by its owner only. macOS's
+  # tar sends no metadata (COPYFILE_DISABLE, --no-xattrs), which Linux would keep as ._ files.
   if [ -d "$HOME/.agents/skills/artifact-site" ]; then
-    tar -C "$HOME/.agents/skills" -cf - artifact-site | hc exec --on "$m" -i -- sh -c '
+    COPYFILE_DISABLE=1 tar --no-xattrs -C "$HOME/.agents/skills" -cf - artifact-site | hc exec --on "$m" -i -- sh -c '
       mkdir -p "$HOME/.agents/skills" "$HOME/.claude/skills" &&
       rm -rf "$HOME/.agents/skills/artifact-site" &&
       tar -C "$HOME/.agents/skills" -xf - &&
@@ -101,7 +169,7 @@ if [ "${1:-}" = "--remote" ]; then
   bs=agent-plugin/claude/builtin-skills/skills
   if [ -f "$bs/artifact-design/SKILL.md" ]; then
     names=$(cd "$bs" && ls)
-    tar -C "$bs" -cf - $names | hc exec --on "$m" -i -- sh -c '
+    COPYFILE_DISABLE=1 tar --no-xattrs -C "$bs" -cf - $names | hc exec --on "$m" -i -- sh -c '
       mkdir -p "$HOME/.agents/skills" "$HOME/.claude/skills" || exit 1
       for s in "$@"; do rm -rf "$HOME/.agents/skills/$s"; done
       tar -C "$HOME/.agents/skills" -xf - || exit 1
@@ -111,22 +179,79 @@ if [ "${1:-}" = "--remote" ]; then
       done' sh $names
   fi
   if [ -f "$HOME/.config/artifact-site/config.json" ]; then
-    tar -C "$HOME/.config" -cf - artifact-site | hc exec --on "$m" -i -- sh -c '
+    COPYFILE_DISABLE=1 tar --no-xattrs -C "$HOME/.config" -cf - artifact-site | hc exec --on "$m" -i -- sh -c '
       umask 077; mkdir -p "$HOME/.config" && tar -C "$HOME/.config" -xf - &&
       chmod 700 "$HOME/.config/artifact-site" "$HOME/.config/artifact-site/tokens" 2>/dev/null || true
       chmod 600 "$HOME/.config/artifact-site/config.json" "$HOME/.config/artifact-site/tokens/"* 2>/dev/null || true'
   fi
+  # The skills this Mac has: zhuconv/viberesearch's bootstrap and zenius's skill where Node 24 with
+  # npm is there and threads aren't scarce (the bootstrap's git clones need some; a TACC login node
+  # allows each user 100); this Mac's copies of the same skills elsewhere
+  # (agent-plugin/shared/copy-skills.py). debug-live comes only beside VS Code's DebugMCP extension.
+  # (The script is a variable first: macOS's bash 3.2 misreads it quoted inside $(...).)
+  probe_sh='dm=no
+    for d in .vscode/extensions .vscode-server/extensions .cursor/extensions; do
+      if ls "$HOME/$d" 2>/dev/null | grep -q "^ozzafar.debugmcpextension"; then dm=yes; fi
+    done
+    u=$(ulimit -u)
+    if [ "$u" = unlimited ] || [ "$u" -ge 1000 ]; then
+      for b in $(ls -d "$HOME"/.nvm/versions/node/v*/bin 2>/dev/null | sort -V -r) ""; do
+        v=$(PATH=${b:+$b:}$PATH node -p "parseInt(process.versions.node)" 2>/dev/null) || continue
+        if [ "${v:-0}" -ge 24 ] && PATH=${b:+$b:}$PATH npm -v >/dev/null 2>&1; then echo "bootstrap $dm $b"; exit; fi
+      done
+    fi
+    echo "copy $dm"'
+  probe=$(hc exec --on "$m" -- bash -lc "$probe_sh" 2>/dev/null | tail -1) || probe=""
+  read -r route dm nodebin <<<"$probe"
+  if [ "$route" = bootstrap ]; then
+    if hc exec --on "$m" --timeout 600 -- bash -lc 'export PATH=${1:+$1:}$PATH
+        npx --yes github:zhuconv/viberesearch || exit 1
+        a=""; if command -v claude >/dev/null; then a="$a claude-code"; fi; if command -v codex >/dev/null; then a="$a codex"; fi
+        [ -z "$a" ] || npx -y skills add zhuconv/zenius --skill zenius -g -a $a -y' bash "$nodebin" >"$tmp/skills.log" 2>&1; then
+      echo "$m: skills from viberesearch's bootstrap, and zenius's skill."
+    else
+      tail -20 "$tmp/skills.log"
+      echo "$m: viberesearch's bootstrap failed (above)."
+      problems="$problems, skills"
+    fi
+  else
+    python3 agent-plugin/shared/copy-skills.py plan "${dm:-no}" >"$tmp/plan.json"
+    names=$(python3 -c 'import json, sys; print(" ".join(json.load(open(sys.argv[1]))["skills"]))' "$tmp/plan.json")
+    paths=""
+    for s in $names; do paths="$paths .agents/skills/$s"; done
+    if [ -d "$HOME/.diagram-design/profiles" ]; then paths="$paths .diagram-design/profiles"; fi
+    COPYFILE_DISABLE=1 tar --no-xattrs -C "$HOME" -chf - $paths | hc exec --on "$m" -i -- sh -c '
+      for s in "$@"; do rm -rf "$HOME/.agents/skills/$s"; done
+      mkdir -p "$HOME/.agents/skills" && tar -C "$HOME" -xf -' sh $names
+    hc file write --on "$m" .cache/herdr-skills-plan.json <"$tmp/plan.json" >/dev/null
+    if said=$(hc exec --on "$m" -i -- python3 - apply <agent-plugin/shared/copy-skills.py); then
+      echo "$m: $said"
+    else
+      echo "$m: copying this Mac's skills failed (above)."
+      problems="$problems, skills"
+    fi
+  fi
   # The shell layer for Herdr panes, from this checkout's herdr-shell/: its own installer copies it,
   # sets up starship, atuin and the zsh plugins there, and checks it in a new terminal.
-  done_list="agent-note, artifact-site (plus artifact-design where the private submodule is here), the codex function, the hc-workers and hc-find skills, the short command names"
-  later="Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
-  if herdr-shell/install-server "$m"; then
-    echo "$m: $done_list, /auth and the shell layer for Herdr panes are in place. $later"
+  herdr-shell/install-server "$m" || problems="$problems, the shell layer for Herdr panes"
+  # Last, the machine against this Mac: the files sent above, and every skill
+  # (agent-plugin/shared/check-remote.py).
+  said=""
+  python3 agent-plugin/shared/check-remote.py state >"$tmp/here.json"
+  if hc exec --on "$m" -i -- python3 - state $(cut -d'|' -f1 "$tmp/sent") <agent-plugin/shared/check-remote.py >"$tmp/there.json" &&
+    said=$(python3 agent-plugin/shared/check-remote.py compare "$tmp/here.json" "$tmp/there.json" "$tmp/sent" "${dm:-no}"); then
+    echo "$m: $said"
   else
-    echo "$m: $done_list and /auth are in place; the shell layer for Herdr panes isn't (see above). $later"
-    exit 1
+    echo "$m: ${said:-the check could not run}"
+    problems="$problems, the check"
   fi
-  exit 0
+  later="Claude sessions there pick up the hook on their next prompt, Codex ones when they start; new shells and sessions see the rest."
+  if [ -z "$problems" ]; then
+    echo "$m: agent-note, artifact-site (plus artifact-design where the private submodule is here), agy, the codex function, the skills, the short command names, /auth and the shell layer for Herdr panes are in place. $later"
+    exit 0
+  fi
+  echo "$m: not all in place (${problems#, }: see above); the rest is. $later"
+  exit 1
 fi
 
 . ./paths.sh

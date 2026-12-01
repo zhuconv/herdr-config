@@ -73,4 +73,4 @@ hc's own manual is `hc --skill`. Where it differs from this skill, this skill wi
 - Start every worker yourself, with `hc run` from your shell. That makes you its parent: you get its notes, it nests under you in the Agents list, and its machine may send to you. A session started any other way (`hcx`, `hcg`, Herdr's +, a tab the user opens) has none of these.
 - A bare `tN` names a terminal on the machine where hc runs, so workers always get your full `$me`.
 - Keep the goal in the quoted heredoc, so its quotes and `$` reach the worker unchanged.
-- agy is on few machines. Before starting an agy worker on one, check `hc exec --on <machine> -- sh -c 'command -v agy || ls ~/.local/bin/agy'`. Where it's missing, tell the user and offer Claude or Codex.
+- agy signs in once per machine, at its first start (on Vista, its first start in idev). An agy worker that comes up `blocked (auth)` is waiting at that sign-in: tell the user, who signs in with `hc attach <address>`, or offer Claude or Codex.

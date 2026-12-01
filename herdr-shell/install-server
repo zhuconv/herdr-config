@@ -156,7 +156,8 @@ for m in "$@"; do
   if [[ $limit =~ ^[0-9]+$ && $threads =~ ^[0-9]+$ ]] && (( threads + 15 > limit )); then
     say "installed; not checked in a terminal: $threads of $limit threads in use"; continue
   fi
-  t=$(hc run --bg --on "$m" --json 2>/dev/null | jq -r '.address // empty')
+  # --no-notify: its exit (hc kill, below) isn't typed into the terminal running this as a note.
+  t=$(hc run --bg --no-notify --on "$m" --json 2>/dev/null | jq -r '.address // empty')
   if [[ -z $t ]]; then say "installed; could not open a terminal to check"; failed+=("$m"); continue; fi
   if hc wait "$t" --output "$(printf '\357\220\223')" --timeout 45 >/dev/null 2>&1; then   # the prompt's folder icon, U+F413
     env -u HC_TERMINAL_ID hc send "$t" ' print -r -- "LAYER zsh=$ZSH_VERSION label=$HERDR_MACHINE address=$(hcme)"' >/dev/null

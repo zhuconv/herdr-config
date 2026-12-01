@@ -112,10 +112,11 @@ Existing files are backed up to `~/.config/herdr-app.backup-<timestamp>/` before
 
 ### 2. Provision a Remote Machine (`hc`)
 
-Install the cross-agent `agent-note` hooks (`cc`, Codex `--no-daemon` + hook trust, `agy`), shared skills (`hc-workers`, `hc-find`, `artifact-site`), Claude mods (`short-names`, `/auth`), private `~/.config/claude-accounts` + `~/.config/artifact-site` credentials (`0600`), and the Warp-style shell layer (`herdr-shell/`, with starship, Atuin and the zsh plugins) onto any `hc` host (`diagram-design` itself goes on each machine through `zhuconv/viberesearch`'s bootstrap):
+Install the cross-agent `agent-note` hooks (`cc`, Codex `--no-daemon` + hook trust, `agy`), the Antigravity CLI itself where it's missing (it asks to sign in at its first start), shared skills (`hc-workers`, `hc-find`, `artifact-site`), the skills this Mac has (`zhuconv/viberesearch`'s bootstrap, `diagram-design` included, plus `zenius`'s skill; where the bootstrap can't run, without Node 24 or under a login node's thread cap, this Mac's copies), Claude mods (`short-names`, `/auth`), private `~/.config/claude-accounts` + `~/.config/artifact-site` credentials (`0600`), and the Warp-style shell layer (`herdr-shell/`, with starship, Atuin and the zsh plugins) onto any `hc` host, then check it against this Mac:
 
 ```sh
 ./install.sh --remote <machine>      # <machine> from `hc machine ls` (requires python3 on remote; zsh 5.8+ for the shell layer)
+./install.sh --remote --all          # every connected machine, after refreshing this Mac's skills: run it after a skill or config update
 ```
 
 On Slurm clusters where agents run on compute nodes, the hook forwards pane metadata (`note.session`, `note.cwd`, `note.host`) back to the login node over SSH (`$HC_VIA` or `$SLURM_SUBMIT_HOST`), enabling one-click **Fork** directly onto the right compute node.
@@ -186,7 +187,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 
 | Path | Role |
 |---|---|
-| `install.sh`, `save.sh`, `paths.sh` | Idempotent Mac & `--remote <machine>` installer, live-to-repo saver, and synced path manifest. (Runtime Herdr state like `shared.json`, `view.json`, `data/`, and private account/token files stay outside git.) |
+| `install.sh`, `save.sh`, `paths.sh` | Idempotent Mac & `--remote <machine>` / `--remote --all` installer, live-to-repo saver, and synced path manifest. (Runtime Herdr state like `shared.json`, `view.json`, `data/`, and private account/token files stay outside git.) |
 | `update-check.py` | `herdr-update-check` static & runtime compatibility verifier for Herdr upgrades. |
 | `raycast/` | Global `⌘G` Raycast script + `postkey.c` (passes `⌘G` through to VS Code for *Find Next*). |
 | `docs/`, `tests/` | Interactive Preact browser mock ([zhuconv.github.io/herdr-config](https://zhuconv.github.io/herdr-config/)) and automated Node/Python test suites. |

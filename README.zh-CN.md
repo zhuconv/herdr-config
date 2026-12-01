@@ -112,10 +112,11 @@ git clone https://github.com/zhuconv/herdr-config.git ~/herdr-config
 
 ### 2. 部署到远程服务器 / 集群（`hc`）
 
-一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`）、Claude 短命令与 `/auth` Mod、本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限），以及 Herdr 终端的 Warp 风格 shell 层（`herdr-shell/`，连同 starship、Atuin 和 zsh 插件）同步到远程机器（`diagram-design` 本身由 `zhuconv/viberesearch` 的安装脚本装到各台机器）：
+一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、缺少时连 Antigravity CLI 本身（第一次启动时登录）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`）、本机有的 Skill（`zhuconv/viberesearch` 的安装脚本装的那些，包括 `diagram-design`，再加 `zenius` 的 Skill；跑不了这个安装脚本的机器，比如没有 Node 24、或者登录节点限制线程数，就拷本机的）、Claude 短命令与 `/auth` Mod、本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限），以及 Herdr 终端的 Warp 风格 shell 层（`herdr-shell/`，连同 starship、Atuin 和 zsh 插件）同步到远程机器，最后把那台机器和本机核对一遍：
 
 ```sh
 ./install.sh --remote <机器名>      # 机器名来自 `hc machine ls`（远端需要 python3；shell 层还需要 zsh 5.8+）
+./install.sh --remote --all          # 先更新本机的 Skill，再装每台连着的机器：Skill 或配置更新后跑它
 ```
 
 在 Slurm 集群上，计算节点里的钩子会通过 SSH（`$HC_VIA` 或 `$SLURM_SUBMIT_HOST`）把会话节点信息传回登录节点，因此直接点窗格头部的 **Fork** 也能在同一个计算节点上拉起副本。
@@ -186,7 +187,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 
 | 路径 | 职责说明 |
 |---|---|
-| `install.sh`、`save.sh`、`paths.sh` | 本机与 `--remote <机器>` 幂等安装脚本、配置回写推送脚本及同步清单（Herdr 运行态 `shared.json`/`view.json`/`data/`、机器连接以及私有账号/Token 均留在仓库外）。 |
+| `install.sh`、`save.sh`、`paths.sh` | 本机与 `--remote <机器>` / `--remote --all` 幂等安装脚本、配置回写推送脚本及同步清单（Herdr 运行态 `shared.json`/`view.json`/`data/`、机器连接以及私有账号/Token 均留在仓库外）。 |
 | `update-check.py` | `herdr-update-check`：对比当前与待更新 Herdr 版本的源码及远程 `herdr-core` 兼容性。 |
 | `raycast/` | 全局 `⌘G` 跳转脚本与 `postkey.c`（在 VS Code 内把 `⌘G` 原样透传给“查找下一个”）。 |
 | `docs/`、`tests/` | GitHub Pages 在线交互模型（[zhuconv.github.io/herdr-config](https://zhuconv.github.io/herdr-config/)）与 Node / Python 自动化测试集。 |
