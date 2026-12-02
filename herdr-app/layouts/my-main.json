@@ -186,5 +186,8 @@
     16
   ],
   "terminal_menu": "my-menu",
+  "link_handlers": [
+    "my-typort"
+  ],
   "toast": "my-toast"
 }

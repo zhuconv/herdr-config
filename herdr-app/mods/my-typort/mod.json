@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "title": "Typort",
+  "link_handlers": [{ "kind": "file", "pattern": "." }]
+}

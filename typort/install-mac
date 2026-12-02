@@ -1,0 +1,39 @@
+#!/bin/bash
+# typort-link on this Mac (install.sh puts it in ~/.local/bin): a launchd agent starts it at login
+# and keeps it running, and this (re)starts it so a changed typort-link takes effect. Only where
+# Typort Desktop is set up (it writes its port and token on first launch).
+set -euo pipefail
+label=dev.herdr.typort-link
+plist="$HOME/Library/LaunchAgents/$label.plist"
+state="$HOME/.local/state/typort-link"
+if [ ! -f "$HOME/Library/Application Support/dev.typort.desktop/config.json" ]; then
+  echo "Typort Desktop isn't set up on this Mac, so typort-link isn't started (open Typort once, then run ./install.sh again)."
+  exit 0
+fi
+mkdir -p "$HOME/Library/LaunchAgents" "$state"
+cat >"$plist.new" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key><array><string>$HOME/.local/bin/typort-link</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>$state/launchd.log</string>
+  <key>StandardErrorPath</key><string>$state/launchd.log</string>
+</dict>
+</plist>
+EOF
+mv "$plist.new" "$plist"
+# A restart: bootstrap fails (error 5) until the old job is fully gone, so wait for that (10 s at most).
+job="gui/$(id -u)/$label"
+if launchctl print "$job" >/dev/null 2>&1; then
+  launchctl bootout "$job" 2>/dev/null || true
+  for _ in $(seq 50); do launchctl print "$job" >/dev/null 2>&1 || break; sleep 0.2; done
+fi
+launchctl bootstrap "gui/$(id -u)" "$plist"
+echo "typort-link runs (launchd $label): Typort's port on every machine hc reaches over ssh. typort-link status shows each one."

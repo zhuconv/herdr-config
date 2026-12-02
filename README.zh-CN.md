@@ -60,6 +60,7 @@
 | **跨机器派发 Worker（`hc-workers`）** | 你对话的 Claude 或 Codex 可作为 Manager，通过 `hc run` 在多台服务器或集群节点拉起并指挥 Claude/Codex Worker、处理确认提示并汇总汇报，在 Agents 列表自动挂载到 Manager 名下。 |
 | **留成 Tab、Peek 与送回** | 在 Agents 列表或 Peek 预览栏点 *Keep as tab*，即可在 Manager 标签旁把远程 Worker 展开成它所在机器的独立 Tab；关掉该 Tab（`⌘W`）或点 *Send back* 只收回列表不中断运行。 |
 | **关闭 Manager 前防误杀确认** | 关闭带有运行中 `hc` 子终端的窗格/Tab/Space 时自动弹窗确认，悬停按钮即标红显示哪些 Worker 会被一并终止（*Close* 保留运行 vs *End all* 连同子代一起结束，关 Tab 留宽限期可 `⌘⇧T` 撤回）。 |
+| **每台机器都能用 Typort（`typort-link`）** | 在任意终端（本机或服务器上）`⌘`+点击一个文件路径，文件就在 Mac 上的 [Typort](https://github.com/zhuconv/Typort) Desktop 里打开（Markdown 所见即所得，代码用 Monaco，HTML 可预览），改动直接存回原文件；在那台机器上输入 `typort <文件>` 也一样。`typort-link` 是一个 launchd 常驻程序：给 `hc` 经 ssh 连上的每台机器单独开一条只转 Typort 端口的 ssh 连接。`hc` 新加的机器 15 秒内就连上；端口没拿到就每轮重新申请；对面还占着端口的死连接会被结束；Typort Desktop 的 token 写进那台机器的 `~/.typort/token`（`0600`）。文件夹和二进制文件照旧交给 Herdr 自己处理。`typort-link status` 显示每台机器的连接状态。 |
 | **按名字跨机查会话（`hc-find`）** | 让 Agent 按 Tab 名、会话标题、`hc` 地址或 ID 前缀在所有可达机器中定位任意 Claude 或 Codex 会话，直接读取其当前屏幕或最近几轮对话记录。 |
 
 ### 4. 多号轮换、统一 Artifact 库与升级护航
@@ -82,6 +83,7 @@
 | `⌘1–⌘8`、`⌘9` | 跳到顶部栏第 *N* 个 Tab（`⌘9` 为最后一个） |
 | `⌃Tab`、`⌃⇧Tab` | 按最近使用顺序在窗格间切换（带 Prompt / 回复预览卡片） |
 | `⌘G` | 跳到最近响铃的 Agent（配合 Raycast 支持全局任意 App 触发） |
+| `⌘`+点击文件路径 | 在 Typort Desktop 里打开（本机或任意服务器上的终端都行） |
 | `⌘W` / `⌘⇧T` (`⌘⇧W`) | 依次关闭窗格 → Tab → Space / 恢复刚关项并原位接回已退出 Agent |
 | `⌘T` | 在当前 Space 新建 Tab |
 | `⌘H` `⌘J` `⌘K` `⌘L` | 在分屏窗格间左 / 下 / 上 / 右移动焦点 |
@@ -98,7 +100,7 @@
 - **Xcode Command Line Tools**（`clang`，用于编译两个轻量快捷键/修饰键辅助程序）
 - **Python 3** + 你在用的任意 Agent CLI：[Claude Code](https://claude.com/claude-code)、[Codex](https://github.com/openai/codex)、Antigravity (`agy`)
 - **jq**（Claude Code 和 `agy` 的状态栏要用，macOS 15 起自带）
-- *可选：* **Node.js / `npx`**（Node 24+ 供本机 `@artifact-site/cli` 使用，无 Node 环境自动走内置 Python HTTP 回退；[`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design) 由 [`zhuconv/viberesearch`](https://github.com/zhuconv/viberesearch) 的安装脚本统一安装，不由本仓库安装）、`cswap`（`uv tool install claude-swap`，供 `/auth` 切号用）、[Raycast](https://www.raycast.com)（供全局 `⌘G` 用）
+- *可选：* **Node.js / `npx`**（Node 24+ 供本机 `@artifact-site/cli` 使用，无 Node 环境自动走内置 Python HTTP 回退；[`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design) 由 [`zhuconv/viberesearch`](https://github.com/zhuconv/viberesearch) 的安装脚本统一安装，不由本仓库安装）、`cswap`（`uv tool install claude-swap`，供 `/auth` 切号用）、[Raycast](https://www.raycast.com)（供全局 `⌘G` 用）、[Typort](https://github.com/zhuconv/Typort) Desktop（供 `⌘`+点击打开文件用）
 
 ### 1. 在新 Mac 上安装
 
@@ -114,7 +116,7 @@ git clone https://github.com/zhuconv/herdr-config.git ~/herdr-config
 
 ### 2. 部署到远程服务器 / 集群（`hc`）
 
-一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、缺少时连 Antigravity CLI 本身（第一次启动时登录）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`）、本机有的 Skill（`zhuconv/viberesearch` 的安装脚本装的那些，包括 `diagram-design`，再加 `zenius` 的 Skill；跑不了这个安装脚本的机器，比如没有 Node 24、或者登录节点限制线程数，就拷本机的）、Claude 短命令与 `/auth` Mod、三端的状态栏（连同 Codex 的主题）、本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限），以及 Herdr 终端的 Warp 风格 shell 层（`herdr-shell/`，连同 starship、Atuin 和 zsh 插件）同步到远程机器，最后把那台机器和本机核对一遍：
+一条命令将三端 `agent-note` 钩子（`cc`、Codex `--no-daemon` 与钩子信任、`agy`）、缺少时连 Antigravity CLI 本身（第一次启动时登录）、共享 Skill（`hc-workers`、`hc-find`、`artifact-site`）、本机有的 Skill（`zhuconv/viberesearch` 的安装脚本装的那些，包括 `diagram-design`，再加 `zenius` 的 Skill；跑不了这个安装脚本的机器，比如没有 Node 24、或者登录节点限制线程数，就拷本机的）、Claude 短命令与 `/auth` Mod、三端的状态栏（连同 Codex 的主题）、Typort 的远端程序（本机的 `typort`，装在有 Node 18+ 的机器上）、本机私有的 `~/.config/claude-accounts` 和 `~/.config/artifact-site` 凭证（`0600` 权限），以及 Herdr 终端的 Warp 风格 shell 层（`herdr-shell/`，连同 starship、Atuin 和 zsh 插件）同步到远程机器，最后把那台机器和本机核对一遍：
 
 ```sh
 ./install.sh --remote <机器名>      # 机器名来自 `hc machine ls`（远端需要 python3；shell 层还需要 zsh 5.8+）
@@ -166,6 +168,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `herdr-app/mods/my-agents/`、`my-peek/` | Agents 列表（`agent · space`、Worker 树状挂载、机器标识、悬停 *Keep as tab*、安静的 *Bg* 分组、可拖动排序的 *Pinned*）及支持跨机器的 Worker Peek 顶栏。 |
 | `herdr-app/mods/my-pane/`、`my-menu/` | 悬停显示 **Fork**（支持本机与 Slurm 计算节点）和 **Move to new tab** 的窗格头，以及分屏/Worker 右键菜单。 |
 | `herdr-app/mods/my-glow/`、`my-toast/`、`my-chrome/` | `⌘G` 窗格外框呼吸光晕、带真实会话名的右下角通知（完成提示音也由它播放：Herdr 自己的设成了静音文件，*Bg* 分组的 Agent 因此不响）、去 Logo 的紧凑侧栏顶条。 |
+| `herdr-app/mods/my-typort/` | `⌘`+点击处理（`link.js`）：经 `hc` 在被点终端所在的机器上运行 `typort <文件>`（`open.js`：在那边跑的脚本和取路径的逻辑）。 |
 | `herdr-app/mods/agent-switcher/` | `⌃Tab` / `⌃⇧Tab` 最近窗格切换弹窗（展示最近 Prompt 与回复卡片）。 |
 | `herdr-app/mods/agent-deck-*` | Overview 总览面板，来自 [zztalker/herdr-agent-deck](https://github.com/zztalker/herdr-agent-deck)。 |
 
@@ -193,6 +196,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 |---|---|
 | `install.sh`、`save.sh`、`paths.sh` | 本机与 `--remote <机器>` / `--remote --all` 幂等安装脚本、配置回写推送脚本及同步清单（Herdr 运行态 `shared.json`/`view.json`/`data/`、机器连接以及私有账号/Token 均留在仓库外）。 |
 | `update-check.py` | `herdr-update-check`：对比当前与待更新 Herdr 版本的源码及远程 `herdr-core` 兼容性。 |
+| `typort/` | `typort-link`（装到 `~/.local/bin`）：给 `hc` 经 ssh 连上的每台机器开通 Typort Desktop 的端口并同步 token；`install-mac` 把它注册成 launchd 常驻程序（`dev.herdr.typort-link`）。 |
 | `raycast/` | 全局 `⌘G` 跳转脚本与 `postkey.c`（在 VS Code 内把 `⌘G` 原样透传给“查找下一个”）。 |
 | `docs/`、`tests/` | GitHub Pages 在线交互模型（[zhuconv.github.io/herdr-config](https://zhuconv.github.io/herdr-config/)）与 Node / Python 自动化测试集。 |
 

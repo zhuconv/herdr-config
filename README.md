@@ -60,6 +60,7 @@ Projects span machines and directories. The top bar shows one project at a time,
 | **Remote workers (`hc-workers`)** | Any Claude or Codex manager can spawn and steer Claude/Codex workers across your machines via `hc run`, handle prompts, and receive structured reports; workers nest under their manager in the Agents list. |
 | **Keep as tab, Peek & Send back** | Promote any worker from the Agents list (or Peek bar) into a full tab right next to its manager on the worker's own machine. Closing that tab (`⌘W`) or clicking *Send back* parks it under its manager again without stopping it. |
 | **Safe manager close** | Closing a pane, tab, or space whose terminal spawned running `hc` children prompts first—highlighting in red which workers *Close* vs *End all* will terminate (with a grace window so `⌘⇧T` still recovers everything). |
+| **Typort on every machine (`typort-link`)** | ⌘-click a file path in any terminal, on the Mac or on a server, and it opens in [Typort](https://github.com/zhuconv/Typort) Desktop on the Mac (Markdown as WYSIWYG, code in Monaco, HTML with a preview); edits save back to the file. Typing `typort <file>` there does the same. `typort-link`, a launchd agent, keeps Typort's port open from every machine `hc` reaches over ssh, on a connection of its own: a machine added to `hc` gets it within 15 s, the port is asked for again until it binds, a dead tunnel still holding it there is ended, and Typort Desktop's token is kept in `~/.typort/token` there (`0600`). Folders and binary files go on to Herdr's own handling. `typort-link status` shows each machine's link. |
 | **Cross-machine session lookup (`hc-find`)** | Ask an agent to find any Claude or Codex session by tab name, session title, `hc` address, or ID prefix across every reachable machine and read its live screen or recent transcript turns. |
 
 ### 4. Accounts, Shared Artifacts & Safety Tooling
@@ -82,6 +83,7 @@ Projects span machines and directories. The top bar shows one project at a time,
 | `⌘1–⌘8`, `⌘9` | Jump to the *N*th tab in the bar (`⌘9` = last tab) |
 | `⌃Tab`, `⌃⇧Tab` | Cycle panes in MRU order with prompt/reply preview cards |
 | `⌘G` | Jump to the last agent that rang (works system-wide with Raycast) |
+| `⌘`-click a file path | Open it in Typort Desktop, from a terminal on the Mac or on any server |
 | `⌘W` / `⌘⇧T` (`⌘⇧W`) | Close pane → tab → space / Reopen closed item & resume exited agent |
 | `⌘T` | New tab in the current space |
 | `⌘H` `⌘J` `⌘K` `⌘L` | Move focus left / down / up / right across split panes |
@@ -98,7 +100,7 @@ Projects span machines and directories. The top bar shows one project at a time,
 - **Xcode Command Line Tools** (`clang`, for two lightweight macOS input/modifier helpers)
 - **Python 3** + whichever coding agents you use: [Claude Code](https://claude.com/claude-code), [Codex](https://github.com/openai/codex), and/or Antigravity (`agy`)
 - **jq**, for the Claude Code and `agy` status lines (macOS 15 and later include it)
-- *Optional:* **Node.js** (Node 24+ for local `@artifact-site/cli`—Python fallback works without it; [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design) comes from [`zhuconv/viberesearch`](https://github.com/zhuconv/viberesearch)'s skill bootstrap, not from here), `cswap` (`uv tool install claude-swap`, for `/auth`), and [Raycast](https://www.raycast.com) (for global `⌘G`)
+- *Optional:* **Node.js** (Node 24+ for local `@artifact-site/cli`—Python fallback works without it; [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design) comes from [`zhuconv/viberesearch`](https://github.com/zhuconv/viberesearch)'s skill bootstrap, not from here), `cswap` (`uv tool install claude-swap`, for `/auth`), [Raycast](https://www.raycast.com) (for global `⌘G`), and [Typort](https://github.com/zhuconv/Typort) Desktop (for `⌘`-click on files)
 
 ### 1. Install on a Mac
 
@@ -114,7 +116,7 @@ Existing files are backed up to `~/.config/herdr-app.backup-<timestamp>/` before
 
 ### 2. Provision a Remote Machine (`hc`)
 
-Install the cross-agent `agent-note` hooks (`cc`, Codex `--no-daemon` + hook trust, `agy`), the Antigravity CLI itself where it's missing (it asks to sign in at its first start), shared skills (`hc-workers`, `hc-find`, `artifact-site`), the skills this Mac has (`zhuconv/viberesearch`'s bootstrap, `diagram-design` included, plus `zenius`'s skill; where the bootstrap can't run, without Node 24 or under a login node's thread cap, this Mac's copies), Claude mods (`short-names`, `/auth`), the three agents' status lines (and Codex's theme), private `~/.config/claude-accounts` + `~/.config/artifact-site` credentials (`0600`), and the Warp-style shell layer (`herdr-shell/`, with starship, Atuin and the zsh plugins) onto any `hc` host, then check it against this Mac:
+Install the cross-agent `agent-note` hooks (`cc`, Codex `--no-daemon` + hook trust, `agy`), the Antigravity CLI itself where it's missing (it asks to sign in at its first start), shared skills (`hc-workers`, `hc-find`, `artifact-site`), the skills this Mac has (`zhuconv/viberesearch`'s bootstrap, `diagram-design` included, plus `zenius`'s skill; where the bootstrap can't run, without Node 24 or under a login node's thread cap, this Mac's copies), Claude mods (`short-names`, `/auth`), the three agents' status lines (and Codex's theme), Typort's agent (this Mac's `typort`, where Node 18+ is), private `~/.config/claude-accounts` + `~/.config/artifact-site` credentials (`0600`), and the Warp-style shell layer (`herdr-shell/`, with starship, Atuin and the zsh plugins) onto any `hc` host, then check it against this Mac:
 
 ```sh
 ./install.sh --remote <machine>      # <machine> from `hc machine ls` (requires python3 on remote; zsh 5.8+ for the shell layer)
@@ -166,6 +168,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `herdr-app/mods/my-agents/`, `my-peek/` | Agents list (`agent · space`, worker nesting, machine badges, inline *Keep as tab*, the quiet *Bg* group, drag-ordered *Pinned*) and remote-aware worker Peek bar. |
 | `herdr-app/mods/my-pane/`, `my-menu/` | Pane headers with hover **Fork** (local & Slurm compute nodes) and **Move to new tab**, plus split/worker context menus. |
 | `herdr-app/mods/my-glow/`, `my-toast/`, `my-chrome/` | Outer-border `⌘G` halo overlays, session-named notifications that also play the finish sound (Herdr's own is set to a silent file, so *Bg* agents stay quiet), and minimal top sidebar strip. |
+| `herdr-app/mods/my-typort/` | `⌘`-click handler (`link.js`): runs `typort <file>` on the clicked terminal's machine through `hc` (`open.js`: the script it runs there and the path it gets). |
 | `herdr-app/mods/agent-switcher/` | `⌃Tab` / `⌃⇧Tab` MRU popup with last prompt & reply cards. |
 | `herdr-app/mods/agent-deck-*` | Overview panel from [zztalker/herdr-agent-deck](https://github.com/zztalker/herdr-agent-deck). |
 
@@ -193,6 +196,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 |---|---|
 | `install.sh`, `save.sh`, `paths.sh` | Idempotent Mac & `--remote <machine>` / `--remote --all` installer, live-to-repo saver, and synced path manifest. (Runtime Herdr state like `shared.json`, `view.json`, `data/`, and private account/token files stay outside git.) |
 | `update-check.py` | `herdr-update-check` static & runtime compatibility verifier for Herdr upgrades. |
+| `typort/` | `typort-link` (`~/.local/bin`): Typort Desktop's port on every machine `hc` reaches over ssh, plus its token there; `install-mac` makes it a launchd agent (`dev.herdr.typort-link`). |
 | `raycast/` | Global `⌘G` Raycast script + `postkey.c` (passes `⌘G` through to VS Code for *Find Next*). |
 | `docs/`, `tests/` | Interactive Preact browser mock ([zhuconv.github.io/herdr-config](https://zhuconv.github.io/herdr-config/)) and automated Node/Python test suites. |
 

@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""typort-link: Typort on every machine hc reaches, with this Mac's Typort Desktop.
+
+`typort <file>` on a machine opens the file in Typort Desktop on this Mac: Typort's agent there
+talks to 127.0.0.1:<port>, and an ssh reverse forward carries that port back here. hc carries
+no ports itself, and a RemoteForward in ~/.ssh/config, which hc's own ssh also reads, is asked
+for once per connection: when the port is still held there (by the connection hc just lost, or
+by another ssh), ssh gives up on it for good, without a word.
+
+So, for every machine `hc machine ls` shows connected over ssh, this keeps an ssh connection of
+its own that carries only that forward (none of ~/.ssh/config's), asks for the port again on
+every pass until it has it, frees the port when a dead connection of ours still holds it there,
+and keeps ~/.typort/token there equal to Typort Desktop's (the shell layer exports it, and
+⌘-click in Herdr reads it). A machine added to hc gets its link on the next pass; one removed
+loses it. Machines hc reaches with --via (through another machine) are left out.
+
+  typort-link           run, a pass every 15 s (launchd's dev.herdr.typort-link keeps it running)
+  typort-link status    what each machine's link is doing
+"""
+
+import fcntl
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+HOME = os.path.expanduser("~")
+STATE = os.path.join(HOME, ".local/state/typort-link")
+STATUS = os.path.join(STATE, "status.json")
+LOG = os.path.join(STATE, "typort-link.log")
+DESKTOP = os.path.join(HOME, "Library/Application Support/dev.typort.desktop/config.json")
+EVERY = 15  # seconds between passes
+NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+# Run there when the port can't be had: who holds it? Prints one of
+#   free            nothing listens now (ask again)
+#   hub             the listener answers /health with 200: it reaches a Typort hub
+#   answers <x>     it answers otherwise (curl's exit code / HTTP status): left alone
+#   stale: ended N  it took the request and never answered (curl's 28: a dead connection's), so
+#                   our sshd processes in that login's session were ended, which frees the port
+#                   ($2 = end; without it, "stale" only)
+#   unknown: <why>  no ss or curl there
+# A listener of another user's is never touched.
+PROBE = r"""
+port=$1
+command -v ss >/dev/null 2>&1 || { echo "unknown: no ss there"; exit 0; }
+[ -n "$(ss -ltnH "sport = :$port" 2>/dev/null)" ] || { echo free; exit 0; }
+command -v curl >/dev/null 2>&1 || { echo "unknown: no curl there"; exit 0; }
+code=$(curl -s -m 4 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health"); rc=$?
+if [ "$rc" = 0 ] && [ "$code" = 200 ]; then echo hub; exit 0; fi
+[ "$rc" = 28 ] || { echo "answers $rc/$code"; exit 0; }
+[ "$2" = end ] || { echo stale; exit 0; }
+n=0
+for cg in $(ss -ltneH "sport = :$port" | grep -o 'cgroup:[^ ]*' | cut -d: -f2 | sort -u); do
+  case $cg in */session-*.scope) ;; *) continue ;; esac
+  for p in $(cat "/sys/fs/cgroup$cg/cgroup.procs" 2>/dev/null); do
+    [ "$(stat -c %u "/proc/$p" 2>/dev/null)" = "$(id -u)" ] || continue
+    case $(cat "/proc/$p/comm" 2>/dev/null) in sshd*) kill "$p" 2>/dev/null && n=$((n+1)) ;; esac
+  done
+done
+echo "stale: ended $n"
+"""
+
+# The token goes in on stdin, never in an argument other users could see.
+TOKEN_SH = ('umask 077 && mkdir -p "$HOME/.typort" && cat >"$HOME/.typort/token.new" '
+            '&& mv -f "$HOME/.typort/token.new" "$HOME/.typort/token"')
+
+
+def log(msg):
+    try:
+        if os.path.getsize(LOG) > 1_000_000:
+            os.replace(LOG, LOG + ".1")
+    except OSError:
+        pass
+    with open(LOG, "a") as f:
+        f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+
+
+def run(argv, timeout=20, stdin=None):
+    try:
+        return subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return subprocess.CompletedProcess(argv, 124, "", str(e))
+
+
+def last_line(text):
+    lines = [l.strip() for l in (text or "").splitlines() if l.strip()]
+    return lines[-1] if lines else ""
+
+
+def desktop():
+    """Typort Desktop's port and token, or None while it isn't set up on this Mac."""
+    try:
+        with open(DESKTOP) as f:
+            c = json.load(f)
+        port, token = int(c.get("port") or 17887), c.get("token")
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return (port, token) if isinstance(token, str) and token else None
+
+
+def hub_up(port):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def machines():
+    """({name: ssh target} of the machines hc reaches over ssh and has connected, {every name
+    hc lists}), or None when hc doesn't answer."""
+    r = run(["hc", "machine", "ls", "--json"])
+    try:
+        listed = json.loads(r.stdout)["machines"] if r.returncode == 0 else None
+    except (ValueError, KeyError, TypeError):
+        listed = None
+    if listed is None:
+        return None
+    up = {m["name"]: m["target"] for m in listed
+          if not m.get("via") and m.get("state") == "connected" and m.get("target")
+          and NAME.fullmatch(m.get("name") or "")}
+    return up, {m.get("name") for m in listed}
+
+
+def ssh_target(target):
+    """ssh's arguments for hc's target: `host`, `user@host`, or with hc's `:port`."""
+    m = re.fullmatch(r"([^\[\]]+):(\d+)", target)
+    return ["-p", m.group(2), m.group(1)] if m else [target]
+
+
+class Link:
+    """One machine's ssh connection, carrying Typort's port and nothing else."""
+
+    def __init__(self, name, target):
+        self.name, self.target = name, target
+        self.sock = os.path.join(STATE, name + ".sock")
+        self.err = os.path.join(STATE, name + ".ssh.log")
+        self.proc = None
+        self.state, self.since = "connecting", time.time()
+        self.token = None  # the token written there since this connection came up
+        self.mark = 0  # where ssh's log stood once logged in (the login banner comes before)
+        self.fails, self.retry_at = 0, 0.0
+
+    def say(self, state):
+        if state != self.state:
+            log(f"{self.name}: {state}")
+            self.state, self.since = state, time.time()
+
+    def ctl(self, *args, timeout=10):
+        # -F /dev/null: a control command reads ~/.ssh/config too, and would send its forwards along.
+        return run(["ssh", "-F", "/dev/null", "-S", self.sock, *args, "typort-link"], timeout=timeout)
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def ready(self):
+        return self.running() and os.path.exists(self.sock) and self.ctl("-O", "check", timeout=5).returncode == 0
+
+    def start(self):
+        if time.time() < self.retry_at:
+            return
+        try:
+            os.unlink(self.sock)
+        except FileNotFoundError:
+            pass
+        with open(self.err, "wb") as err:
+            self.proc = subprocess.Popen(
+                ["ssh", "-M", "-S", self.sock, "-N",
+                 "-o", "ClearAllForwardings=yes", "-o", "ControlPersist=no",
+                 "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                 "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+                 "-o", "LogLevel=INFO", *ssh_target(self.target)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
+        self.token, self.mark = None, 0
+        self.say("connecting")
+
+    def failed(self):
+        """The connection didn't come up, or went down: try again later, later each time."""
+        code = self.proc.poll() if self.proc else None
+        self.stop()
+        self.fails += 1
+        self.retry_at = time.time() + min(EVERY * 2 ** (self.fails - 1), 300)
+        try:  # what ssh said since it logged in (all of it, when it never did)
+            with open(self.err, "rb") as f:
+                f.seek(self.mark)
+                said = f.read().decode(errors="replace")
+            why = next((l.strip() for l in reversed(said.splitlines()) if re.search(r"[A-Za-z]", l)), "")
+        except OSError:
+            why = ""
+        if not why:
+            why = ("it stopped answering" if code is None else
+                   f"ended by signal {-code}" if code < 0 else f"exited with {code}")
+        self.say(f"ssh failed: {why}")
+
+    def stop(self):
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(5)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait()
+            self.proc = None
+        try:
+            os.unlink(self.sock)
+        except FileNotFoundError:
+            pass
+
+    def forward(self, port):
+        # Once granted, asking again is answered by the connection itself, without a round trip.
+        return self.ctl("-O", "forward", "-R", f"{port}:127.0.0.1:{port}", timeout=20).returncode == 0
+
+    def tend(self, port, token, hub):
+        """Ask for the port; free it if a dead connection holds it there (only while this Mac's
+        hub answers, so a live forward to it can't look dead); send the token where it leads here."""
+        if self.forward(port):
+            state = "ok"
+        else:
+            seen = run(["hc", "exec", "--on", self.name, "--", "sh", "-c", PROBE, "sh", str(port),
+                        "end" if hub else "look"], timeout=30)
+            said = last_line(seen.stdout) or f"couldn't look (hc: {last_line(seen.stderr) or seen.returncode})"
+            if said.startswith("stale: ended") or said == "free":
+                if said != "free":
+                    log(f"{self.name}: a dead connection held port {port} ({said}); asking again")
+                time.sleep(1)
+                if self.forward(port):
+                    said = "ok"
+                elif said == "free":
+                    said = "nothing holds it, yet ssh there refuses to forward it (AllowTcpForwarding?)"
+            if said == "ok":
+                state = "ok"
+            elif said == "hub":
+                state = "ok: another ssh connection holds the port and reaches Typort"
+            else:
+                self.say(f"waiting for port {port} there: {said}")
+                return
+        self.fails = 0
+        if self.token != token:
+            w = run(["hc", "exec", "--on", self.name, "-i", "--", "sh", "-c", TOKEN_SH], stdin=token, timeout=30)
+            if w.returncode != 0:
+                self.say(f"port {port} open; token not written: {last_line(w.stderr) or w.returncode}")
+                return
+            self.token = token
+        self.say(state)
+
+
+def write_status(links, note=""):
+    out = {"updated": time.time(), "note": note,
+           "machines": {n: {"state": l.state, "since": l.since} for n, l in sorted(links.items())}}
+    tmp = STATUS + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(out, f, indent=1)
+    os.replace(tmp, STATUS)
+
+
+def one_pass(links):
+    d = desktop()
+    if d is None:
+        for l in links.values():
+            l.stop()
+        links.clear()
+        write_status(links, "Typort Desktop isn't set up on this Mac")
+        return
+    port, token = d
+    got = machines()
+    if got is None:
+        write_status(links, "hc didn't answer")
+        return
+    up, listed = got
+    for name in [n for n in links if n not in listed or (n in up and links[n].target != up[n])]:
+        links.pop(name).stop()
+        log(f"{name}: link removed (hc no longer lists it, or reaches it another way)")
+    for name, target in up.items():
+        links.setdefault(name, Link(name, target))
+    fresh = []
+    for l in links.values():
+        if l.name not in up and l.proc is None:
+            l.say("not connected in hc")
+        if l.running() or l.name not in up:
+            continue
+        if l.proc is not None:
+            l.failed()  # it went down since the last pass
+        l.start()
+        if l.running():
+            fresh.append(l)
+    # New connections: wait (together, 12 s at most) until their control sockets answer.
+    deadline = time.time() + 12
+    waiting = list(fresh)
+    while waiting and time.time() < deadline:
+        time.sleep(0.5)
+        waiting = [l for l in waiting if l.running() and not l.ready()]
+    hub = hub_up(port)
+    for l in links.values():
+        if l.proc is None:
+            continue  # waiting out a failure, or hc doesn't have the machine connected
+        if not l.ready():
+            l.failed()  # down, not up after 12 s, or its control socket stopped answering
+            continue
+        if not l.mark:
+            try:
+                l.mark = os.path.getsize(l.err)
+            except OSError:
+                pass
+        l.tend(port, token, hub)
+    write_status(links, "" if hub else "Typort Desktop isn't running")
+
+
+def show_status():
+    try:
+        with open(STATUS) as f:
+            s = json.load(f)
+    except (OSError, ValueError):
+        print("typort-link hasn't run yet (launchd's dev.herdr.typort-link starts it).")
+        return 1
+    age = time.time() - s.get("updated", 0)
+    print(f"Last pass {age:.0f} s ago." + (f" {s['note']}." if s.get("note") else ""))
+    if age > 3 * EVERY + 60:
+        print("That's late: is it running? launchctl print gui/$(id -u)/dev.herdr.typort-link")
+    for name, m in s.get("machines", {}).items():
+        print(f"  {name:12} {m['state']}  (for {time.time() - m['since']:.0f} s)")
+    return 0
+
+
+def main():
+    os.makedirs(STATE, exist_ok=True)
+    if sys.argv[1:] == ["status"]:
+        return show_status()
+    if sys.argv[1:]:
+        print(__doc__.strip())
+        return 2
+    lock = open(os.path.join(STATE, "lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("typort-link is already running (launchd's dev.herdr.typort-link).", file=sys.stderr)
+        return 1
+    links = {}
+
+    def stop(*_):
+        for l in links.values():
+            l.stop()
+        log("stopped")
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    log("started")
+    while True:
+        try:
+            one_pass(links)
+        except Exception as e:  # one bad pass must not end the links
+            log(f"pass failed: {e!r}")
+        time.sleep(EVERY)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

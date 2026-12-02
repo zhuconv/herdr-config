@@ -37,6 +37,9 @@ source $HOME/.config/herdr-shell/zshrc.zsh
 # ~/.bashrc and ~/.zshrc load it too, but a pane handed over from bash reads neither. (hcme is a
 # command in ~/.local/bin, from herdr-config's install.sh, so every shell finds it.)
 if [[ -f $HOME/.local/share/agent-note/codex.sh ]]; then source $HOME/.local/share/agent-note/codex.sh; fi
+# Typort (`typort <file>` opens the file in Typort Desktop on the Mac): its token, which the Mac's
+# typort-link keeps in ~/.typort/token here, equal to Typort Desktop's.
+if [[ -r $HOME/.typort/token ]]; then export TYPORT_TOKEN=$(<$HOME/.typort/token); fi
 
 # conda's shell function when this zsh lacks it (bash had it): conda.sh defines it without
 # running Python. The prompt shows the env, so conda leaves PS1 alone.

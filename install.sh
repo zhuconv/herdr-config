@@ -7,7 +7,9 @@
 # (artifact-site) for all three, Claude Code's artifact-design skill in its Yours edition where
 # the private submodule
 # agent-plugin/claude/builtin-skills is checked out, the shell layer for Herdr panes (herdr-shell/,
-# through its own install-mac), and the Raycast ⌘G script.
+# through its own install-mac), typort-link (Typort Desktop's port on every machine hc reaches, so
+# `typort <file>` there, and ⌘-click on a file in any terminal, opens it in Typort here; where
+# Typort Desktop is set up), and the Raycast ⌘G script.
 # Safe to run again to update. Anything it replaces is copied first to
 # ~/.config/herdr-app.backup-<time>/ (paths relative to your home folder).
 #
@@ -18,8 +20,9 @@
 # itself where it's missing (its first start asks to sign in), the hc-workers and hc-find skills,
 # so an agent there can be a manager and find a session by its name, hcme, the short command names, the
 # status lines of Claude Code, Codex and agy as here (and Codex's theme), the skills this Mac has (zhuconv/viberesearch's bootstrap and zenius's skill, or this Mac's copies
-# where the bootstrap can't run), and the shell layer for Herdr panes (herdr-shell/, through its
-# own install-server). Last, it checks the machine against this Mac. It needs python3 there, and
+# where the bootstrap can't run), Typort's agent (this Mac's typort, where there is none and Node
+# 18+ is), and the shell layer for Herdr panes (herdr-shell/, through its own install-server).
+# Last, it checks the machine against this Mac. It needs python3 there, and
 # zsh 5.8+ for the shell layer.
 #   ./install.sh --remote --all
 # refreshes this Mac's skills with the bootstrap first, then does that for every machine hc lists.
@@ -136,6 +139,22 @@ if [ "${1:-}" = "--remote" ]; then
   hc exec --on "$m" -- chmod +x .local/bin/codex-hooks-trust
   hc exec --on "$m" -- sh -c "$ADD_RC" sh "$RC_LINE"
   trust_on "$m"
+  # Typort's agent (`typort <file>` opens the file in Typort Desktop on this Mac, over the port
+  # typort-link keeps open from here; ⌘-click on a file in Herdr runs it): this Mac's copy, where
+  # there is none and Node 18 or newer is. typort-link sends Typort Desktop's token itself.
+  if [ -f "$HOME/.typort/bin/typort" ]; then
+    said=$(hc exec --on "$m" -i -- sh -c '
+      t=$HOME/.typort/bin/typort
+      if command -v typort >/dev/null 2>&1 || [ -x "$t" ]; then cat >/dev/null; echo "there already"; exit 0; fi
+      node=$(command -v node 2>/dev/null)
+      [ -n "$node" ] || for d in "$HOME"/.nvm/versions/node/*/bin /opt/homebrew/bin /usr/local/bin; do [ -x "$d/node" ] && node=$d/node; done
+      v=$([ -n "$node" ] && "$node" --version 2>/dev/null | sed "s/^v//; s/[.].*//")
+      if [ -z "$v" ] || [ "$v" -lt 18 ]; then cat >/dev/null; echo "not installed: it needs Node 18 or newer there"; exit 0; fi
+      mkdir -p "$HOME/.typort/bin" "$HOME/.local/bin" && cat >"$t.new" && chmod +x "$t.new" && mv -f "$t.new" "$t" &&
+        ln -sfn "$t" "$HOME/.local/bin/typort" && echo installed' <"$HOME/.typort/bin/typort") || said="not installed (above)"
+    echo "$m: typort: $said"
+    case $said in "not installed (above)") problems="$problems, typort" ;; esac
+  fi
   # The skills as on a Mac (see below): one copy in ~/.agents/skills, a link in ~/.claude/skills.
   for s in hc-workers hc-find; do
     hc exec --on "$m" -- rm -rf ".agents/skills/$s"
@@ -285,7 +304,7 @@ for item in "${ITEMS[@]}"; do
   mkdir -p "$(dirname "${dst%/}")"
   rsync -a --delete "${SKIP[@]}" "$src" "$dst"
 done
-chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/agy-edit-guard" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md" "$HOME/.local/bin/hcme"
+chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/agy-edit-guard" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md" "$HOME/.local/bin/hcme" "$HOME/.local/bin/typort-link"
 
 # Skills are laid out as `npx skills` installs them: one copy in ~/.agents/skills (paths.sh puts it
 # there), which Codex and the Antigravity CLI read, and a link to it in ~/.claude/skills for Claude Code.
@@ -377,6 +396,11 @@ chmod +x "$HOME/.local/bin/codex-hooks-trust"
 # own installer adds its block to ~/.zshrc and atuin's config, and starship, atuin and the zsh
 # plugins where this Mac has none.
 herdr-shell/install-mac || echo "The shell layer for Herdr panes isn't all set up (above)."
+
+# typort-link (paths.sh puts it in ~/.local/bin): Typort Desktop's port on every machine hc reaches
+# over ssh, so `typort <file>` there, and ⌘-click on a file in a terminal (mods/my-typort), opens it
+# in Typort here. A launchd agent keeps it running, where Typort Desktop is set up.
+typort/install-mac || echo "typort-link isn't running (above)."
 
 # Small C helpers. The Command Line Tools' default SDK can be newer than its compiler; then an
 # older SDK that links is used.
