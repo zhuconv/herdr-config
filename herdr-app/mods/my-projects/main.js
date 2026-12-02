@@ -25,7 +25,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { agents, panes, terminals, spaces, focused, run, theme, settings, shared, setShared, openOverlay, closeOverlay, props, layout, home, appHome, readTextFile, nextCommand, exec, hc, window, setWindowTitle, checking, knownAgents } from "herdr";
-import { COLORS, COLOR_NAMES, GLYPHS, assignIcon, withIcons, group, ownerOf, moveDir, addDir, agentsRunOn, splitTyped, matchDirs, completeWith, focusedPill, addProject, deleteProject, renameProject, renameIn, place, withGroup, urgent, duration, nameOf, shortPath, splitDir, dirKey, baseName, isHome, tabsOf, tabProject, tabGroups, landing, withDirColors, agentKeys, runsAgent, noteStatus, starters, filedPane, LOCAL_KEY } from "./model.js";
+import { COLORS, COLOR_NAMES, GLYPHS, assignIcon, withIcons, group, ownerOf, moveDir, addDir, agentsRunOn, splitTyped, matchDirs, completeWith, focusedPill, addProject, deleteProject, renameProject, renameIn, place, withGroup, urgent, duration, nameOf, shortPath, splitDir, dirKey, baseName, isHome, tabsOf, tabProject, tabGroups, attachedOf, asShown, landing, withDirColors, agentKeys, runsAgent, noteStatus, starters, filedPane, LOCAL_KEY } from "./model.js";
 import { windowTitle } from "./title.js";
 import { Sortable, MOTION, liftColors } from "./sortable.js";
 
@@ -142,6 +142,9 @@ const localName = () => shared(LOCAL_KEY) || "local";
 // Every conversation, with its machine, space and folder: each pane running an agent
 // (model.js runsAgent, the same test the tab bar uses). A kept worker files with its starter
 // (model.js starters): its machine and folder are the starter's, and runsOn says where it runs.
+// A pane hcs attached a shell on another machine to goes by what it shows (model.js attachedOf):
+// that machine, its program's folder, program and labels. Its space is this Mac's, no space of
+// that machine's, so it gives none: a pill's + opens on the pill's machine.
 function conversations() {
   const reported = new Map(agents().map((a) => [a.pane, a]));
   const all = terminals(), list = panes();
@@ -149,19 +152,22 @@ function conversations() {
   const tabs = new Map(spaces().flatMap((s) => (s.tabs ?? []).map((tab) => [tab.id, { tab, space: s }])));
   const keys = keysNow(), kept = starters(all, list);
   const where = (p) => {
+    const shows = p.terminal ? attachedOf(p.terminal, terms) : null;
+    if (shows) return { machine: shows.machine, cwd: shows.cwd || "" };
     const at = tabs.get(p.tab), address = p.terminal ?? "";
     return { machine: at?.space.machine ?? (address.includes("/") ? address.split("/")[0] : null), cwd: p.cwd || terms.get(address)?.cwd || at?.space.folder || "" };
   };
-  return list.filter((p) => runsAgent(p, reported, keys)).map((p, i) => {
+  return list.map((p) => asShown(p, terms)).filter((p) => runsAgent(p, reported, keys)).map((p, i) => {
     const a = reported.get(p.pane), address = a?.address ?? p.terminal;
-    const at = tabs.get(p.tab), term = terms.get(address);
-    const program = a?.program ?? p.program;
+    const shows = p.terminal ? attachedOf(p.terminal, terms) : null;
+    const at = tabs.get(p.tab), term = shows?.term ?? terms.get(address);
+    const program = shows?.term?.program ?? a?.program ?? p.program;
     const own = where(p), filed = kept.has(p.terminal) ? where(filedPane(p, kept)) : own;
     return {
       // A background session reports no status: its labels say (model.js noteStatus).
       address, pane: p.pane, status: a?.status ?? p.status ?? noteStatus(term?.labels), focused: p.focused, program, order: i,
       machine: filed.machine, runsOn: own.machine,
-      space: at?.space.id ?? null,
+      space: shows ? null : at?.space.id ?? null,
       cwd: filed.cwd,
       name: nameOf({ address, title: a?.title ?? p.title, program }, at?.tab),
     };
@@ -265,7 +271,7 @@ const AGENT_ROW = 14 + 15 + 7 + 26; // New directory's Agent label and chips
 // last: each project's last-used pane (the panel's remember()).
 function pickProject(name, last) {
   const ps = panes();
-  const tabs = tabsOf(spaces(), ps, agents(), keysNow(), new Map(), starters(terminals(), ps));
+  const ts = terminals(), tabs = tabsOf(spaces(), ps, agents(), keysNow(), new Map(), starters(ts, ps), ts);
   const groups = tabGroups(tabs, state(), name, { home: home(), pills: shared(PILLS) ?? [], order: shared(TAB_ORDER) ?? [] });
   const pane = landing(groups, last?.[name ?? UNSORTED]);
   setShared(PICK, { project: name, at: Date.now() });
@@ -509,7 +515,7 @@ export default class Projects extends View {
     const ps = panes(), ts = terminals();
     const title = windowTitle(focused(), {
       convs, panes: ps, terminals: ts, state: state(),
-      tabs: () => tabsOf(spaces(), ps, agents(), keysNow(), new Map(), starters(ts, ps)),
+      tabs: () => tabsOf(spaces(), ps, agents(), keysNow(), new Map(), starters(ts, ps), ts),
     });
     if (title === this.title) return;
     this.title = title;
@@ -527,7 +533,7 @@ export default class Projects extends View {
     this.lastPane = pane;
     // Every space's tabs: a kept worker's tab files with its starter's, maybe in another space.
     const ps = pane ? panes() : [];
-    const tab = pane ? tabsOf(spaces(), ps, agents(), keysNow(), new Map(), starters(terminals(), ps)).find((t) => t.id === f.tab) : null;
+    const tab = pane ? tabsOf(spaces(), ps, agents(), keysNow(), new Map(), starters(terminals(), ps), terminals()).find((t) => t.id === f.tab) : null;
     if (!tab) return;
     const key = tabProject(tab, state()) ?? UNSORTED;
     if (this.last[key] === pane) return;

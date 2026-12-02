@@ -50,7 +50,7 @@ const faint = (c, alpha, fallback) => (/^#[0-9a-f]{6}$/i.test(c ?? "") ? c + alp
 // starter's (projects.js starters).
 const allTabs = () => {
   const ps = panes(), ts = terminals();
-  return tabsOf(spaces(), ps, agents(), agentKeys(shared("new-menu.agents")), new Map(ts.map((x) => [x.address, x.labels])), starters(ts, ps));
+  return tabsOf(spaces(), ps, agents(), agentKeys(shared("new-menu.agents")), new Map(ts.map((x) => [x.address, x.labels])), starters(ts, ps), ts);
 };
 const select = (tab) => { run("space.select", { id: tab.space }); run("tab.select", { id: tab.id }); };
 // A machine whose layout can't be read now (offline, or waiting for a login, as vista after its

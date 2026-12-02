@@ -308,7 +308,8 @@ export const toastRings = (s) => s?.sounds?.enabled !== false && s?.sounds?.done
 // together); the reported agents keep theirs. Their seq is 0: ⌘G (mods/my-tabs) gives them theirs.
 export function withBackground(list, { panes = [], spaces = [], terminals = [], keys = agentKeys() } = {}) {
   const reported = new Map(list.map((a) => [a.pane, a]));
-  const extra = panes.filter((p) => !reported.has(p.pane) && runsAgent(p, reported, keys));
+  const byAddr = addrMap(terminals);
+  const extra = panes.map((p) => asShown(p, byAddr)).filter((p) => !reported.has(p.pane) && runsAgent(p, reported, keys));
   if (!extra.length) return list;
   const at = new Map(), order = new Map(panes.map((p, i) => [p.pane, i]));
   spaces.forEach((s, si) => (s.tabs ?? []).forEach((tab) => at.set(tab.id, { tab, space: s, si })));
@@ -321,7 +322,7 @@ export function withBackground(list, { panes = [], spaces = [], terminals = [], 
     const b = {
       address: p.terminal, pane: p.pane, space: w?.space.id ?? "", space_name: w?.space.name ?? "",
       tab: p.tab, tab_index: w?.tab.index ?? 0, tab_name: w?.tab.name ?? "",
-      status: noteStatus(labels.get(p.terminal)) ?? "idle",
+      status: noteStatus(attachedOf(p.terminal, byAddr)?.term?.labels ?? labels.get(p.terminal)) ?? "idle",
       app: p.app ?? null, program: p.program, title: p.title ?? "", seq: 0,
       pinned: Boolean(labels.get(p.terminal)?.["herdr.pinned"]), focused: Boolean(p.focused),
     };
@@ -329,6 +330,44 @@ export function withBackground(list, { panes = [], spaces = [], terminals = [], 
     out.splice(i < 0 ? out.length : i, 0, b);
   }
   return out;
+}
+
+// A pane hcs attached a shell on another machine to: this computer's terminal runs `hc attach
+// <address>` and shows that one, whose agent passes its status, app and title through. All that
+// files by machine and folder goes by the attached terminal, as if the pane had been opened there
+// (my-pane fork.js and my-typort open.js read it the same way; mods import nothing from each
+// other). { address, machine, cwd, term }: the attached terminal's address, its machine (null:
+// this computer), the folder its program runs in (Claude's, say; else the folder the agent hook
+// noted, else its own), and its record; null for any other terminal. Without a foreground
+// program to go by, a live hcs shell under the terminal (label hcs: its hc child) counts.
+// terms: terminals(), or addrMap() of it.
+export function attachedOf(address, terms) {
+  const byAddr = addrMap(terms);
+  if (!address || !byAddr.size) return null;
+  const fg = byAddr.get(address)?.foreground?.argv;
+  let to = fg ? hcAttached(fg) : null;
+  if (!fg) for (const t of byAddr.values()) if (t.parent === address && t.labels?.hcs && t.state === "live") to = t.address;
+  if (!to) return null;
+  const term = byAddr.get(to) ?? null, i = to.lastIndexOf("/");
+  return { address: to, machine: i > 0 ? to.slice(0, i) : null, cwd: term?.foreground?.cwd || term?.labels?.["note.cwd"] || term?.cwd || null, term };
+}
+
+// The address `hc attach` was given in a foreground argv; null for any other program.
+export function hcAttached(argv) {
+  if (!Array.isArray(argv) || !["hc", "herdr-core"].includes(String(argv[0] ?? "").split("/").pop())) return null;
+  const i = argv.indexOf("attach");
+  const rest = i < 0 ? [] : argv.slice(i + 1).map(String).filter((a) => a && !a.startsWith("-"));
+  return rest.length ? rest[rest.length - 1] : null;
+}
+
+// terminals() by address (a Map passes through).
+export const addrMap = (terms) => (terms instanceof Map ? terms : new Map((terms ?? []).map((t) => [t.address, t])));
+
+// A pane as what it shows (attachedOf): the attached terminal's program, for its name, its icon
+// and whether an agent runs there.
+export function asShown(p, terms) {
+  const at = p?.terminal ? attachedOf(p.terminal, terms) : null;
+  return at?.term?.program ? { ...p, program: at.term.program } : p;
 }
 
 // A worker kept as a tab files with its starter: an agent's hc child (terminals()[].parent),
@@ -371,13 +410,20 @@ export function filedPane(p, starter = new Map()) {
 // labels: each terminal's (terminals()), for the state of agents that report none (noteStatus).
 // starter: starters(); a kept worker's tab takes its starter's tab's directory, and says whose
 // it is (`starter`: the starter's terminal), to sit right after it in the bar.
-export function tabsOf(spaces, panes, agents, keys = agentKeys(), labels = new Map(), starter = new Map()) {
+// terms: terminals(). A pane hcs attached a shell on another machine to (attachedOf) files by
+// that machine and its program's folder, as if it had been opened there; the tab's own `machine`
+// stays its space's (dropZone and the merge of layouts go by where the tab is).
+export function tabsOf(spaces, panes, agents, keys = agentKeys(), labels = new Map(), starter = new Map(), terms = []) {
   const reported = new Map((agents ?? []).map((a) => [a.pane, a]));
+  const byAddr = addrMap(terms);
   const tabs = (spaces ?? []).flatMap((s) => (s.tabs ?? []).map((tab) => {
     const mine = (panes ?? []).filter((p) => p.tab === tab.id).map((p) => {
-      const a = reported.get(p.pane), program = a?.program ?? p.program, agent = runsAgent(p, reported, keys);
-      return { pane: p.pane, terminal: p.terminal, cwd: p.cwd ?? null, title: a?.title ?? p.title,
-        status: a?.status ?? p.status ?? (agent ? noteStatus(labels.get(p.terminal)) : null), program, agent };
+      const at = p.terminal ? attachedOf(p.terminal, byAddr) : null;
+      const a = reported.get(p.pane), program = at?.term?.program ?? a?.program ?? p.program;
+      const agent = runsAgent(at ? { ...p, program } : p, reported, keys);
+      return { pane: p.pane, terminal: p.terminal, cwd: (at ? at.cwd : p.cwd) ?? null, title: a?.title ?? p.title,
+        status: a?.status ?? p.status ?? (agent ? noteStatus(at ? at.term?.labels : labels.get(p.terminal)) : null), program, agent,
+        ...(at ? { attached: at.address, on: at.machine } : {}) };
     });
     // A tab is its agents. The terminals beside them (a shell, a quick command) come and go, so
     // they aren't listed and don't say its directory; a tab with no agent shows its first pane.
@@ -390,7 +436,7 @@ export function tabsOf(spaces, panes, agents, keys = agentKeys(), labels = new M
     const machine = s.machine ?? null;
     return {
       id: tab.id, space: s.id, spaceIndex: s.index ?? 0, index: tab.index ?? 0, machine, tab,
-      key: dirKey(machine, first?.cwd || s.folder || ""),
+      key: dirKey(first?.attached ? first.on : machine, first?.cwd || s.folder || ""),
       panes: mine, // every pane, to move with the tab
       listed,
     };
@@ -420,10 +466,14 @@ export const tabProject = (t, state) => ownerOf(t.key, state.projects, state.loo
 // its folder (the pane's live cwd, else its terminal's, else its space's) on its machine, owned
 // by a project (ownerOf); null for Unsorted. The Agents list and the ⌃Tab cards show it.
 // p: the pane (panes()), term: its terminal (terminals()), space: its space (spaces()).
-export function projectOf(p, term, space, state) {
+// terms: terminals() (or addrMap() of it): a pane hcs attached a shell on another machine to files
+// by that machine and its program's folder (attachedOf).
+export function projectOf(p, term, space, state, terms = []) {
   const address = p?.terminal ?? "";
-  const machine = space?.machine ?? (address.includes("/") ? address.split("/")[0] : null);
-  return ownerOf(dirKey(machine, p?.cwd || term?.cwd || space?.folder || ""), state?.projects ?? [], state?.loose ?? []);
+  const at = address ? attachedOf(address, terms) : null;
+  const machine = at ? at.machine : space?.machine ?? (address.includes("/") ? address.split("/")[0] : null);
+  const cwd = at ? at.cwd : p?.cwd || term?.cwd;
+  return ownerOf(dirKey(machine, cwd || space?.folder || ""), state?.projects ?? [], state?.loose ?? []);
 }
 
 // One project's tabs (null: Unsorted), by directory: the groups in the left panel's pill

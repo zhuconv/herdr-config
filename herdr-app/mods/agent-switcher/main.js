@@ -13,7 +13,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, panes, terminals, spaces, run, shared, setShared, props, closeOverlay, theme, home } from "herdr";
-import { projectOf, noteStatus, starters, filedPane } from "./projects.js";
+import { projectOf, noteStatus, starters, filedPane, attachedOf } from "./projects.js";
 
 const SWITCH = "my-tabs.switcher";
 // The left panel's projects (mods/my-projects); projects.js is a copy of its model.js.
@@ -40,13 +40,16 @@ function entries() {
   for (const p of all) {
     if (!p.terminal || out.has(p.terminal)) continue;
     const fp = filedPane(p, kept);
-    const project = projectOf(fp, terms.get(fp.terminal), spaceOf.get(fp.tab), filed);
+    const project = projectOf(fp, terms.get(fp.terminal), spaceOf.get(fp.tab), filed, terms);
+    // A pane hcs attached a shell on another machine to: what it shows (projects.js attachedOf).
+    const shows = attachedOf(p.terminal, terms);
+    const program = shows?.term?.program ?? p.program;
     const a = reported.get(p.terminal);
-    if (a) { out.set(p.terminal, { ...a, project }); continue; }
-    const agent = Boolean(p.program?.agent || AGENT_KEYS.has(p.program?.key));
+    if (a) { out.set(p.terminal, { ...a, project, ...(shows ? { program: shows.term?.program ?? a.program, cwd: shows.cwd } : {}) }); continue; }
+    const agent = Boolean(program?.agent || AGENT_KEYS.has(program?.key));
     out.set(p.terminal, {
-      address: p.terminal, pane: p.pane, tab: p.tab, title: p.title ?? "", program: p.program, cwd: p.cwd, project,
-      status: p.status ?? (agent ? noteStatus(terms.get(p.terminal)?.labels) ?? "idle" : null),
+      address: p.terminal, pane: p.pane, tab: p.tab, title: p.title ?? "", program, cwd: shows ? shows.cwd : p.cwd, project,
+      status: p.status ?? (agent ? noteStatus((shows?.term ?? terms.get(p.terminal))?.labels) ?? "idle" : null),
     });
   }
   return out;
@@ -125,7 +128,8 @@ export default class AgentSwitcher extends View {
     const t = theme();
     const s = shared(SWITCH);
     const live = entries();
-    const notes = new Map(terminals().map((x) => [x.address, x.labels ?? {}]));
+    const all = terminals();
+    const notes = new Map(all.map((x) => [x.address, x.labels ?? {}]));
     const tabs = new Map(spaces().flatMap((sp) => sp.tabs).map((tab) => [tab.id, tab]));
     const picked = s?.list?.[s.index];
     const card = (address) => {
@@ -136,10 +140,12 @@ export default class AgentSwitcher extends View {
       const title = clean(a.title);
       const telling = title && title !== a.program?.name && !/^[~/]/.test(title) && !title.includes("@") && title.toLowerCase() !== a.program?.key;
       const name = telling ? title : tab?.named && !/^\d+$/.test(tab.name) ? tab.name : a.program?.name ?? "Agent";
-      const note = notes.get(address) ?? {};
+      // A pane hcs attached: the attached terminal's notes and machine (projects.js attachedOf).
+      const shows = attachedOf(address, all);
+      const note = notes.get(shows?.address ?? address) ?? {};
       const icon = a.program?.icon, mark = this.status(t, a);
       // Another machine's terminal says which (`vps/t7`).
-      const machine = address.includes("/") ? address.split("/")[0] : null;
+      const machine = shows ? shows.machine : address.includes("/") ? address.split("/")[0] : null;
       // A shell's first line is its folder; an agent's, your last prompt.
       const first = note["note.prompt"] ? `❯ ${note["note.prompt"]}` : a.status == null ? homeShort(a.cwd) : "";
       return v_flex()

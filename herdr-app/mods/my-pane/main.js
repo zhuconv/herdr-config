@@ -239,8 +239,10 @@ export default class Pane extends View {
     const t = theme();
     const p = this.me();
     if (!p) return div();
-    const name = (p.program?.agent && agentName(p)) || (p.program?.shell && p.program.name) || p.title || p.program?.name || "shell";
-    const pic = icon(p.program, 14, t.dim);
+    // A pane hcs attached a shell on another machine to: the program it shows (fork.js shown).
+    const prog = shown(p.terminal, p.cwd, terminals()).term?.program ?? p.program;
+    const name = (prog?.agent && agentName({ ...p, program: prog })) || (prog?.shell && prog.name) || p.title || prog?.name || "shell";
+    const pic = icon(prog, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
     const bottom = paneFrame(layout())?.header?.position === "bottom";

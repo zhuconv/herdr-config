@@ -11,7 +11,7 @@
 // named only after its program leaves that part out too. Nothing in focus: null, which Herdr
 // shows as "Herdr". Nothing here needs Herdr, so node can test it (tests/window-title.test.mjs).
 
-import { ownerOf, dirKey, nameOf } from "./model.js";
+import { ownerOf, dirKey, nameOf, attachedOf } from "./model.js";
 
 // The panel's label for the directories no project holds (main.js render).
 const UNSORTED = "Unsorted";
@@ -38,13 +38,16 @@ export function windowTitle(focus, { convs = [], panes = [], terminals = [], tab
   let tabList = null;
   // A pane with no agent files as its tab does in the tab bar (model.js tabsOf: its first
   // agent's folder, else its first terminal's, else its space's).
+  // A pane hcs attached a shell on another machine to: what it shows (model.js attachedOf).
+  const rec = new Map(terminals.map((t) => [t.address, t]));
+  const shows = (p) => (p.terminal ? attachedOf(p.terminal, rec) : null);
   const projectOfPane = (p) => {
     tabList ??= typeof tabs === "function" ? tabs() : tabs;
     const t = (tabList ?? []).find((x) => x.id === p.tab);
-    const address = p.terminal ?? "";
-    return where(t?.key ?? dirKey(address.includes("/") ? address.split("/")[0] : null, p.cwd ?? ""));
+    const address = p.terminal ?? "", at = shows(p);
+    return where(t?.key ?? (at ? dirKey(at.machine, at.cwd ?? "") : dirKey(address.includes("/") ? address.split("/")[0] : null, p.cwd ?? "")));
   };
-  const plain = (p) => titleOf(projectOfPane(p), "", p.terminal ? p.program?.name ?? p.title : p.name ?? p.title);
+  const plain = (p) => titleOf(projectOfPane(p), "", p.terminal ? (shows(p)?.term?.program ?? p.program)?.name ?? p.title : p.name ?? p.title);
 
   if (focus.pane) {
     const c = convs.find((x) => x.pane === focus.pane);
@@ -62,7 +65,6 @@ export function windowTitle(focus, { convs = [], panes = [], terminals = [], tab
   if (p) return plain(p);
   // No pane at all (a worker you peek at): the project of the nearest terminal up its hc parents
   // that has one (its manager's), as a kept worker files with its starter; else its own folder.
-  const rec = new Map(terminals.map((t) => [t.address, t]));
   const me = rec.get(address);
   const name = nameOf({ address, title: me?.title ?? "", program: me?.program }, null);
   const seen = new Set([address]);

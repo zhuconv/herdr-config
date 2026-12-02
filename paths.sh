@@ -23,6 +23,8 @@ ITEMS=(
   "herdr-app/mods/my-toast/|$H/mods/my-toast/"
   "herdr-app/mods/my-chrome/|$H/mods/my-chrome/"
   "herdr-app/mods/my-typort/|$H/mods/my-typort/"
+  "herdr-app/mods/my-files/|$H/mods/my-files/"
+  "herdr-app/mods/my-changes/|$H/mods/my-changes/"
   "herdr-app/mods/agent-switcher/|$H/mods/agent-switcher/"
   "herdr-app/mods/agent-deck-overview/|$H/mods/agent-deck-overview/"
   "herdr-app/mods/agent-deck-labels/|$H/mods/agent-deck-labels/"

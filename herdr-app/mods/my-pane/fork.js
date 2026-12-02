@@ -219,14 +219,15 @@ export function remoteArgv(host, argv, cwd) {
 // on another machine in the pane it was typed in), the attached terminal's. Then its address and
 // the folder its program runs in (Claude's, say), else the folder the agent hook noted, else the
 // terminal's. Without a foreground program to go by, a live hcs shell under the terminal (label
-// hcs: its hc child) counts as attached. all: Herdr's terminals(). { address, cwd, attached }.
+// hcs: its hc child) counts as attached. all: Herdr's terminals(). { address, cwd, attached,
+// term }: term is the attached terminal's record (its program, labels), when attached.
 export function shown(address, cwd, all) {
   const fg = all.find((t) => t.address === address)?.foreground?.argv;
   const to = fg ? hcAttached(fg)
     : all.filter((t) => t.parent === address && t.labels?.hcs && t.state === "live").map((t) => t.address).pop() ?? null;
   if (!to) return { address, cwd: cwd ?? null, attached: false };
   const it = all.find((t) => t.address === to);
-  return { address: to, cwd: it?.foreground?.cwd || it?.labels?.["note.cwd"] || it?.cwd || null, attached: true };
+  return { address: to, cwd: it?.foreground?.cwd || it?.labels?.["note.cwd"] || it?.cwd || null, attached: true, term: it ?? null };
 }
 
 // The address `hc attach` was given in a foreground argv; null for any other program.

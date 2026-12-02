@@ -11,7 +11,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, hc, settings } from "herdr";
-import { agentKeys, withBackground, sessionTitle, projectOf, starters, filedPane, LOCAL_KEY, BG, inBg } from "./projects.js";
+import { agentKeys, withBackground, sessionTitle, projectOf, starters, filedPane, attachedOf, LOCAL_KEY, BG, inBg } from "./projects.js";
 import { PIN_ORDER, placeOf, byPlace, newPlaces } from "./pins.js";
 import { Sortable, MOTION, liftColors } from "./sortable.js";
 
@@ -415,7 +415,7 @@ export default class Agents extends View {
     const kept = starters(all, paneList);
     const projectBy = new Map(list.map((a) => {
       const p = filedPane(paneOf.get(a.pane) ?? { terminal: a.address, tab: a.tab }, kept);
-      return [a.address, projectOf(p, termOf.get(p.terminal), spaceOf.get(p.tab ?? a.tab), filed)];
+      return [a.address, projectOf(p, termOf.get(p.terminal), spaceOf.get(p.tab ?? a.tab), filed, termOf)];
     }));
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
@@ -436,10 +436,12 @@ export default class Agents extends View {
     // lifted: the copy a drag carries under the pointer (sortable.js): a step lighter, with an
     // edge and a shadow, and nothing in it to click.
     const row = (a, i, subs = [], lifted = false) => {
-      const pic = icon(a.program, 16, t.foreground);
+      // A pane hcs attached a shell on another machine to: what it shows (projects.js attachedOf).
+      const shows = attachedOf(a.address, termOf);
+      const pic = icon(shows?.term?.program ?? a.program, 16, t.foreground);
       const more = detail.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
-      const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
+      const machine = shows ? shows.machine : a.address.includes("/") ? a.address.split("/")[0] : null;
       if (collapsed) {
         return h_flex()
           .id(`ag-${a.address}`)
