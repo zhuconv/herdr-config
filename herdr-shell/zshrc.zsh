@@ -156,6 +156,14 @@ _hs_cursor_run()  { print -n '\e[0 q\e]112\a' }
 add-zle-hook-widget line-init _hs_cursor_edit
 add-zsh-hook preexec _hs_cursor_run
 
+# ------------------------------------------------------------------ agent status
+# Back at the prompt, no agent runs here, so say so: OSC 7501 state=clear, the record an agent
+# sends as it exits. One that crashed or was killed never sends it, and a pane that shows this
+# shell through hc attach (hcs) then kept its last status ("working" for good): its own program,
+# the attach, never changed, so hc had nothing else to clear it by.
+_hs_status_clear() { local s=$?; [[ -n $HC_TERMINAL_ID ]] && print -n '\e]7501;state=clear\a'; return $s }
+add-zsh-hook precmd _hs_status_clear
+
 # ------------------------------------------------------------------ syntax highlighting (last)
 if _hs_find fast-syntax-highlighting/fast-syntax-highlighting.plugin.zsh; then
   FAST_WORK_DIR=XDG                 # keep its state out of Kaku's folder

@@ -14,6 +14,7 @@ plain SSH) nothing changes.
 | Shell layer (suggestions, highlighting, completion, keys) | `zshrc.zsh` | zsh in Herdr panes, all machines |
 | Prompt: one line in Warp's colors and icons (machine on servers, folder, branch, changes `4 • +19 -6`, env, time, exit code), pieces two spaces apart, and the command on the next line | `starship.toml` (identical everywhere); the line break in `zshrc.zsh` / `bashrc.bash` | all machines |
 | Cursor: a pink underline while you edit a command (Herdr's bar is as tall as the row and would touch the line above), the terminal's own while a program runs | `zshrc.zsh` / `bashrc.bash` | all machines |
+| Agent status: back at the prompt the shell sends OSC 7501 `state=clear`, so a pane showing it through `hc attach` (hcs) doesn't keep a crashed agent's last status (a spinner for good) | `zshrc.zsh` | zsh in hc terminals, all machines |
 | Ctrl+R | atuin, `~/.config/atuin/config.toml` (copy of `atuin.toml`): history kept on each machine only (`~/.atuin/data/`), `auto_sync = false`, never logged in | all machines |
 
 How it loads:
