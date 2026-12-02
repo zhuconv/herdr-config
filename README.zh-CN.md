@@ -60,7 +60,7 @@
 | **跨机器派发 Worker（`hc-workers`）** | 你对话的 Claude 或 Codex 可作为 Manager，通过 `hc run` 在多台服务器或集群节点拉起并指挥 Claude/Codex Worker、处理确认提示并汇总汇报，在 Agents 列表自动挂载到 Manager 名下。 |
 | **留成 Tab、Peek 与送回** | 在 Agents 列表或 Peek 预览栏点 *Keep as tab*，即可在 Manager 标签旁把远程 Worker 展开成它所在机器的独立 Tab；关掉该 Tab（`⌘W`）或点 *Send back* 只收回列表不中断运行。 |
 | **关闭 Manager 前防误杀确认** | 关闭带有运行中 `hc` 子终端的窗格/Tab/Space 时自动弹窗确认，悬停按钮即标红显示哪些 Worker 会被一并终止（*Close* 保留运行 vs *End all* 连同子代一起结束，关 Tab 留宽限期可 `⌘⇧T` 撤回）。 |
-| **每台机器都能用 Typort（`typort-link`）** | 在任意终端（本机或服务器上）`⌘`+点击一个文件路径，文件就在 Mac 上的 [Typort](https://github.com/zhuconv/Typort) Desktop 里打开（Markdown 所见即所得，代码用 Monaco，HTML 可预览），改动直接存回原文件；在那台机器上输入 `typort <文件>` 也一样。`typort-link` 是一个 launchd 常驻程序：给 `hc` 经 ssh 连上的每台机器单独开一条只转 Typort 端口的 ssh 连接。`hc` 新加的机器 15 秒内就连上；端口没拿到就每轮重新申请；对面还占着端口的死连接会被结束；Typort Desktop 的 token 写进那台机器的 `~/.typort/token`（`0600`）。文件夹和二进制文件照旧交给 Herdr 自己处理。`typort-link status` 显示每台机器的连接状态。 |
+| **每台机器都能用 Typort（`typort-link`）** | 在任意终端（本机或服务器上）`⌘`+点击一个文件路径，文件就在 Mac 上的 [Typort](https://github.com/zhuconv/Typort) Desktop 里打开（Markdown 所见即所得，代码用 Monaco，HTML 可预览），改动直接存回原文件；Agent 打印的编辑器文件链接（`vscode://file/…`、`cursor://…`）也这样打开，在那台机器上输入 `typort <文件>` 也一样。点击会在那台机器上用一个独立的 `hc` 终端运行 `typort`，文件在 Typort 里关掉后终端随之结束。`typort-link` 是一个 launchd 常驻程序：给 `hc` 经 ssh 连上的每台机器单独开一条只转 Typort 端口的 ssh 连接。`hc` 新加的机器 15 秒内就连上；端口没拿到就每轮重新申请；对面还占着端口的死连接会被结束；Typort Desktop 的 token 写进那台机器的 `~/.typort/token`（`0600`）。文件夹和二进制文件照旧交给 Herdr 自己处理。`typort-link status` 显示每台机器的连接状态和最近几次 ⌘+点击。 |
 | **按名字跨机查会话（`hc-find`）** | 让 Agent 按 Tab 名、会话标题、`hc` 地址或 ID 前缀在所有可达机器中定位任意 Claude 或 Codex 会话，直接读取其当前屏幕或最近几轮对话记录。 |
 
 ### 4. 多号轮换、统一 Artifact 库与升级护航

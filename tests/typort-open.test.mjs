@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { resolve, dirname, join } from 'node:path';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, realpathSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
 const root = process.env.HERDR_TEST_ROOT ?? resolve(import.meta.dirname, '..');
-const { OPEN, pathOf } = await import(pathToFileURL(`${root}/herdr-app/mods/my-typort/open.js`));
+const { OPEN, RUN, pathOf } = await import(pathToFileURL(`${root}/herdr-app/mods/my-typort/open.js`));
 
 test('the path: Herdr\'s checked one first, else the clicked text without its line suffix', () => {
   assert.equal(pathOf({ kind: 'file', raw: 'notes/plan.md:12', path: '/Users/me/web-app/notes/plan.md', line: 12 }), '/Users/me/web-app/notes/plan.md');
@@ -22,14 +22,34 @@ test('the path: Herdr\'s checked one first, else the clicked text without its li
   assert.equal(pathOf({ kind: 'file', raw: '  ', path: null }), null);
 });
 
-// A home with a fake typort that prints how it was called.
+test('editors\' file links, which agent programs print, give their path', () => {
+  const url = (raw) => pathOf({ kind: 'url', raw, url: raw });
+  assert.equal(url('vscode://file/home/me/web-app/src/app.ts:12:3'), '/home/me/web-app/src/app.ts');
+  assert.equal(url('cursor://file/home/me/web-app/README.md'), '/home/me/web-app/README.md');
+  assert.equal(url('antigravity://file/home/me/ml%20research/plan.md:4'), '/home/me/ml research/plan.md');
+  assert.equal(url('https://example.com/a.md'), null);
+});
+
+// A home with fakes: typort (doctor answers unless $HOME/hub-down exists; open writes how it
+// was called to $HOME/typort.out) and hc (run --bg ... -- <cmd>: runs cmd at once).
 function home({ typort = true, token = 'tok-file', desktopToken } = {}) {
   const h = realpathSync(mkdtempSync(join(tmpdir(), 'typort-open-')));
   mkdirSync(join(h, 'bin'));
   if (typort) {
-    writeFileSync(join(h, 'bin/typort'), '#!/bin/sh\necho "args: $*"\necho "token: $TYPORT_TOKEN"\n');
+    writeFileSync(join(h, 'bin/typort'), [
+      '#!/bin/sh',
+      'if [ "$1" = doctor ]; then [ -e "$HOME/hub-down" ] && exit 1; exit 0; fi',
+      'printf "args: %s\\ntoken: %s\\n" "$*" "$TYPORT_TOKEN" >"$HOME/typort.out"',
+    ].join('\n'));
     chmodSync(join(h, 'bin/typort'), 0o755);
   }
+  writeFileSync(join(h, 'bin/hc'), [
+    '#!/bin/sh',
+    'printf "%s\\n" "$*" >"$HOME/hc.args"',
+    'while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift',
+    '"$@"; echo \'{"address":"t1"}\'',
+  ].join('\n'));
+  chmodSync(join(h, 'bin/hc'), 0o755);
   if (token) {
     mkdirSync(join(h, '.typort'));
     writeFileSync(join(h, '.typort/token'), token);
@@ -46,23 +66,27 @@ function home({ typort = true, token = 'tok-file', desktopToken } = {}) {
 }
 
 function open(h, path, cwd = '') {
+  // The environment hc's own terminals get has no token: the script finds it itself.
   const env = { HOME: h, PATH: `${join(h, 'bin')}:${dirname(process.execPath)}:/usr/bin:/bin` };
-  const r = spawnSync('sh', ['-c', OPEN, 'my-typort', path, cwd], { env, encoding: 'utf8' });
-  return { code: r.status, out: r.stdout, err: r.stderr };
+  const r = spawnSync('sh', ['-c', OPEN, 'my-typort', path, cwd, RUN], { env, encoding: 'utf8' });
+  const out = existsSync(join(h, 'typort.out')) ? readFileSync(join(h, 'typort.out'), 'utf8') : null;
+  const hc = existsSync(join(h, 'hc.args')) ? readFileSync(join(h, 'hc.args'), 'utf8') : null;
+  return { code: r.status, err: r.stderr, out, hc };
 }
 
-test('a text file opens with typort, its path made whole, with the token from ~/.typort/token', () => {
+test('a text file: typort runs in the foreground in a terminal of its own, with the token from ~/.typort/token', () => {
   const h = home();
   let r = open(h, 'docs/plan.md', join(h, 'web-app'));
   assert.equal(r.code, 0, r.err);
-  assert.equal(r.out, `args: open ${h}/web-app/docs/plan.md\ntoken: tok-file\n`);
+  assert.equal(r.out, `args: open -f ${h}/web-app/docs/plan.md\ntoken: tok-file\n`);
+  assert.match(r.hc, /^run --bg --no-parent --rm --no-notify /);
   r = open(h, '~/web-app/docs/plan.md');
-  assert.equal(r.out, `args: open ${h}/web-app/docs/plan.md\ntoken: tok-file\n`);
+  assert.equal(r.out, `args: open -f ${h}/web-app/docs/plan.md\ntoken: tok-file\n`);
   r = open(h, `${h}/web-app/docs/plan.md`, '/no/such/folder');
   assert.equal(r.code, 0, r.err);
 });
 
-test('folders and binary files are left to Herdr; a missing file or typort says why', () => {
+test('folders and binary files are left to Herdr; a missing file, typort or hub says why', () => {
   const h = home();
   assert.equal(open(h, join(h, 'web-app')).code, 3);
   assert.equal(open(h, '~').code, 3);
@@ -73,6 +97,11 @@ test('folders and binary files are left to Herdr; a missing file or typort says 
   r = open(home({ typort: false }), '~/web-app/docs/plan.md');
   assert.equal(r.code, 1);
   assert.match(r.err, /typort isn't installed there/);
+  writeFileSync(join(h, 'hub-down'), '');
+  r = open(h, '~/web-app/docs/plan.md');
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Typort Desktop isn't reachable from there/);
+  assert.equal(r.hc, null, 'nothing started');
 });
 
 test('on this Mac, without a token file, the token comes from Typort Desktop\'s config', () => {

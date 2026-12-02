@@ -1,9 +1,31 @@
 // my-typort's pure part (no Herdr imports, so tests/typort-open.test.mjs runs it in node): the
-// script ⌘-click runs on the terminal's machine, and the path it gets.
+// scripts ⌘-click runs on the terminal's machine, and the path it gets.
+// (Template strings: no dollar-brace in the scripts.)
 
-// Run on the terminal's machine: $1 the path as clicked, $2 the terminal's folder. Exits 3 for
-// a folder and 4 for a binary file (a NUL byte in its first 8 KB), else runs typort.
-// (A template string: no dollar-brace in the script.)
+// Typort's token: ~/.typort/token there (typort-link keeps it equal to Typort Desktop's), else,
+// on the Mac itself, Typort Desktop's own config.
+const TOKEN = String.raw`
+k=$HOME/.typort/token
+c="$HOME/Library/Application Support/dev.typort.desktop/config.json"
+if [ -r "$k" ]; then
+  TYPORT_TOKEN=$(cat "$k"); export TYPORT_TOKEN
+elif [ -z "$TYPORT_TOKEN" ] && [ -r "$c" ]; then
+  TYPORT_TOKEN=$(sed -n 's/.*"token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$c"); export TYPORT_TOKEN
+fi
+`;
+
+// Runs in a terminal of its own (hc run): $1 node, $2 typort, $3 the file. typort stays in the
+// foreground there until the file's tab closes in Typort, and the terminal goes with it.
+export const RUN = String.raw`
+PATH=$(dirname "$1"):$PATH
+` + TOKEN + String.raw`
+exec "$2" open -f "$3"
+`;
+
+// Run on the terminal's machine through hc exec: $1 the path as clicked, $2 the terminal's
+// folder, $3 RUN. Exits 3 for a folder and 4 for a binary file (a NUL byte in its first 8 KB);
+// else checks that typort can reach Typort Desktop and starts RUN with hc run. (hc exec ends
+// whatever its command started, so typort's own background agent would die with this script.)
 export const OPEN = String.raw`
 f=$1
 [ -n "$2" ] && cd "$2" 2>/dev/null
@@ -15,31 +37,36 @@ n=$(head -c 8192 "$f" | tr -dc '\000' | wc -c)
 command -v node >/dev/null 2>&1 || for d in "$HOME"/.nvm/versions/node/*/bin "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
   [ -x "$d/node" ] && PATH=$d:$PATH
 done
+node=$(command -v node 2>/dev/null) || { echo "No Node there (typort needs Node 18 or newer)" >&2; exit 1; }
 t=$(command -v typort 2>/dev/null) || t=$HOME/.typort/bin/typort
 [ -x "$t" ] || { echo "typort isn't installed there (herdr-config's install.sh --remote puts it there)" >&2; exit 1; }
-if [ -r "$HOME/.typort/token" ]; then
-  TYPORT_TOKEN=$(cat "$HOME/.typort/token"); export TYPORT_TOKEN
-fi
-c="$HOME/Library/Application Support/dev.typort.desktop/config.json"
-if [ -z "$TYPORT_TOKEN" ] && [ -r "$c" ]; then
-  TYPORT_TOKEN=$(sed -n 's/.*"token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$c"); export TYPORT_TOKEN
-fi
-exec "$t" open "$f"
+` + TOKEN + String.raw`
+"$t" doctor >/dev/null 2>&1 || { echo "Typort Desktop isn't reachable from there: is Typort running? typort-link status on the Mac shows each machine's link." >&2; exit 1; }
+h=$(command -v hc 2>/dev/null) || h=$HOME/.local/bin/hc
+"$h" run --bg --no-parent --rm --no-notify --cwd "$(dirname "$f")" --label "typort=$f" -- /bin/sh -c "$3" typort "$node" "$t" "$f" >/dev/null || { echo "hc couldn't start typort there" >&2; exit 1; }
 `;
 
+// Editors' own links, which agent programs print for files: vscode://file/<path>:<line>:<col>.
+const EDITOR = /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf|antigravity):\/\/file(\/[^?#]*)/i;
+
 // The path to open: Herdr's resolved one (a local path it checked), else the clicked text
-// without its :line[:column] / #L… / (line,col) suffix, or a file: URI's path.
+// without its :line[:column] / #L… / (line,col) suffix, a file: URI's path, or an editor link's.
 export function pathOf(link) {
   if (link.path) return link.path;
-  let raw = String(link.raw || "").trim();
+  let raw = String(link.raw || link.url || "").trim();
+  const editor = raw.match(EDITOR);
+  if (editor) return decode(editor[1].replace(/(?::\d+){1,2}$/, ""));
+  if (link.kind === "url") return null;
   const uri = raw.match(/^file:(?:\/\/[^/]*)?(\/.*)$/i);
-  if (uri) {
-    try {
-      return decodeURIComponent(uri[1]);
-    } catch {
-      return uri[1];
-    }
-  }
+  if (uri) return decode(uri[1]);
   if (link.line != null) raw = raw.replace(/(?::\d+(?:[-:]\d+)*|#L\d+(?:-L?\d+)?|\(\d+(?:,\d+)?\))$/, "");
   return raw || null;
+}
+
+function decode(path) {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }

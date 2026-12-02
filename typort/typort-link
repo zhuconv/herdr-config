@@ -36,32 +36,40 @@ DESKTOP = os.path.join(HOME, "Library/Application Support/dev.typort.desktop/con
 EVERY = 15  # seconds between passes
 NAME = re.compile(r"[A-Za-z0-9._-]+")
 
-# Run there when the port can't be had: who holds it? Prints one of
-#   free            nothing listens now (ask again)
-#   hub             the listener answers /health with 200: it reaches a Typort hub
-#   answers <x>     it answers otherwise (curl's exit code / HTTP status): left alone
-#   stale: ended N  it took the request and never answered (curl's 28: a dead connection's), so
-#                   our sshd processes in that login's session were ended, which frees the port
-#                   ($2 = end; without it, "stale" only)
-#   unknown: <why>  no ss or curl there
+# Run there when the port can't be had: who holds it? curl through it first. A connection that
+# died while its peer was away answers that with a reset and goes, which frees the port (curl's
+# 52 or 56); one whose peer is gone for good takes it and never answers (curl's 28): with $2 =
+# end, our own sshd processes behind that listener are ended (Linux: those in the listener's
+# login session, which `ss -e` names; macOS: the ones lsof shows holding it). Prints one of
+#   hub             it answers /health with 200: it reaches a Typort hub
+#   free            nothing listens (curl's 7)
+#   tried <x>       it answered otherwise (curl's exit code / HTTP status)
+#   stale: ended N  it never answered, and N processes were ended (just "stale" without $2 = end)
+#   unknown: <why>  no curl there
 # A listener of another user's is never touched.
 PROBE = r"""
 port=$1
-command -v ss >/dev/null 2>&1 || { echo "unknown: no ss there"; exit 0; }
-[ -n "$(ss -ltnH "sport = :$port" 2>/dev/null)" ] || { echo free; exit 0; }
 command -v curl >/dev/null 2>&1 || { echo "unknown: no curl there"; exit 0; }
 code=$(curl -s -m 4 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health"); rc=$?
 if [ "$rc" = 0 ] && [ "$code" = 200 ]; then echo hub; exit 0; fi
-[ "$rc" = 28 ] || { echo "answers $rc/$code"; exit 0; }
+[ "$rc" = 7 ] && { echo free; exit 0; }
+[ "$rc" = 28 ] || { echo "tried $rc/$code"; exit 0; }
 [ "$2" = end ] || { echo stale; exit 0; }
-n=0
-for cg in $(ss -ltneH "sport = :$port" | grep -o 'cgroup:[^ ]*' | cut -d: -f2 | sort -u); do
-  case $cg in */session-*.scope) ;; *) continue ;; esac
-  for p in $(cat "/sys/fs/cgroup$cg/cgroup.procs" 2>/dev/null); do
-    [ "$(stat -c %u "/proc/$p" 2>/dev/null)" = "$(id -u)" ] || continue
-    case $(cat "/proc/$p/comm" 2>/dev/null) in sshd*) kill "$p" 2>/dev/null && n=$((n+1)) ;; esac
+me=$(id -u); n=0
+if command -v ss >/dev/null 2>&1; then
+  for cg in $(ss -ltneH "sport = :$port" | grep -o 'cgroup:[^ ]*' | cut -d: -f2 | sort -u); do
+    case $cg in */session-*.scope) ;; *) continue ;; esac
+    for p in $(cat "/sys/fs/cgroup$cg/cgroup.procs" 2>/dev/null); do
+      [ "$(stat -c %u "/proc/$p" 2>/dev/null)" = "$me" ] || continue
+      case $(cat "/proc/$p/comm" 2>/dev/null) in sshd*) kill "$p" 2>/dev/null && n=$((n+1)) ;; esac
+    done
   done
-done
+elif command -v lsof >/dev/null 2>&1; then
+  for p in $(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | sort -u); do
+    [ "$(ps -o uid= -p "$p" | tr -d ' ')" = "$me" ] || continue
+    case $(ps -o comm= -p "$p") in *sshd*) kill "$p" 2>/dev/null && n=$((n+1)) ;; esac
+  done
+fi
 echo "stale: ended $n"
 """
 
@@ -113,7 +121,7 @@ def hub_up(port):
 
 def machines():
     """({name: ssh target} of the machines hc reaches over ssh and has connected, {every name
-    hc lists}), or None when hc doesn't answer."""
+    hc lists}, [the ssh ones it hasn't connected]), or None when hc doesn't answer."""
     r = run(["hc", "machine", "ls", "--json"])
     try:
         listed = json.loads(r.stdout)["machines"] if r.returncode == 0 else None
@@ -121,10 +129,10 @@ def machines():
         listed = None
     if listed is None:
         return None
-    up = {m["name"]: m["target"] for m in listed
-          if not m.get("via") and m.get("state") == "connected" and m.get("target")
-          and NAME.fullmatch(m.get("name") or "")}
-    return up, {m.get("name") for m in listed}
+    ssh = [m for m in listed if not m.get("via") and m.get("target") and NAME.fullmatch(m.get("name") or "")]
+    up = {m["name"]: m["target"] for m in ssh if m.get("state") == "connected"}
+    down = sorted(m["name"] for m in ssh if m.get("state") != "connected")
+    return up, {m.get("name") for m in listed}, down
 
 
 def ssh_target(target):
@@ -225,8 +233,9 @@ class Link:
             seen = run(["hc", "exec", "--on", self.name, "--", "sh", "-c", PROBE, "sh", str(port),
                         "end" if hub else "look"], timeout=30)
             said = last_line(seen.stdout) or f"couldn't look (hc: {last_line(seen.stderr) or seen.returncode})"
-            if said.startswith("stale: ended") or said == "free":
-                if said != "free":
+            if said.startswith(("stale: ended", "tried", "free")):
+                # The try may have made a dead connection's listener go; ask again.
+                if said.startswith("stale: ended"):
                     log(f"{self.name}: a dead connection held port {port} ({said}); asking again")
                 time.sleep(1)
                 if self.forward(port):
@@ -272,7 +281,7 @@ def one_pass(links):
     if got is None:
         write_status(links, "hc didn't answer")
         return
-    up, listed = got
+    up, listed, down = got
     for name in [n for n in links if n not in listed or (n in up and links[n].target != up[n])]:
         links.pop(name).stop()
         log(f"{name}: link removed (hc no longer lists it, or reaches it another way)")
@@ -308,7 +317,11 @@ def one_pass(links):
             except OSError:
                 pass
         l.tend(port, token, hub)
-    write_status(links, "" if hub else "Typort Desktop isn't running")
+    notes = [] if hub else ["Typort Desktop isn't running"]
+    gone = [n for n in down if n not in links]
+    if gone:
+        notes.append("hc hasn't connected " + ", ".join(gone))
+    write_status(links, "; ".join(notes))
 
 
 def show_status():
@@ -324,6 +337,15 @@ def show_status():
         print("That's late: is it running? launchctl print gui/$(id -u)/dev.herdr.typort-link")
     for name, m in s.get("machines", {}).items():
         print(f"  {name:12} {m['state']}  (for {time.time() - m['since']:.0f} s)")
+    try:  # what Herdr's ⌘-click did (mods/my-typort notes each one)
+        with open(os.path.join(STATE, "clicks.log"), errors="replace") as f:
+            clicks = f.read().splitlines()[-5:]
+    except OSError:
+        clicks = []
+    if clicks:
+        print("Last ⌘-clicks:")
+        for c in clicks:
+            print("  " + c.replace("\t", "  "))
     return 0
 
 
