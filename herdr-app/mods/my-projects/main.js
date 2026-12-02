@@ -601,7 +601,8 @@ export default class Projects extends View {
         .on_click((_e, cx) => { cx.stop_propagation(); h.add(); }))
       .child(svg(chrome("plus")).size(12)) : null;
     const lc = lifted ? liftColors(t) : null;
-    return h_flex().id(`head-${h.id}`).h(30).flex_none().pl(5).pr(4).gap(6).items_center().rounded(8)
+    // A lifted row's 1 px edge comes out of its padding, so what's in it stays put as it lifts and lands.
+    return h_flex().id(`head-${h.id}`).h(30).flex_none().pl(lifted ? 4 : 5).pr(lifted ? 3 : 4).gap(6).items_center().rounded(8)
       .when(lifted, (el) => el.bg(lc.bg).border_1().border_color(lc.edge).shadow_lg())
       .when(!lifted, (el) => el
         .when(h.current, (el) => el.bg(t.hover))

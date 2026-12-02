@@ -504,7 +504,8 @@ export default class Agents extends View {
       const project = projectBy.get(a.address);
       return h_flex()
         .id(`${lifted ? "lifted" : "ag"}-${a.address}`)
-        .px(8)
+        // A lifted row's 1 px edge comes out of its padding, so what's in it stays put as it lifts and lands.
+        .px(lifted ? 7 : 8)
         .h(30)
         .flex_none()
         .rounded(8)
