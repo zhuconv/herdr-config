@@ -1,5 +1,6 @@
 // my-typort's pure part (no Herdr imports, so tests/typort-open.test.mjs runs it in node): the
-// scripts ⌘-click runs on the terminal's machine, and the path it gets.
+// scripts ⌘-click runs on the terminal's machine, the path it gets, and the paths a path broken
+// across lines may be.
 // (Template strings: no dollar-brace in the scripts.)
 
 // Typort's token: ~/.typort/token there (typort-link keeps it equal to Typort Desktop's), else,
@@ -22,16 +23,25 @@ PATH=$(dirname "$1"):$PATH
 exec "$2" open -f "$3"
 `;
 
-// Run on the terminal's machine through hc exec: $1 the path as clicked, $2 the terminal's
-// folder, $3 RUN. Exits 3 for a folder and 4 for a binary file (a NUL byte in its first 8 KB);
-// else checks that typort can reach Typort Desktop and starts RUN with hc run. (hc exec ends
-// whatever its command started, so typort's own background agent would die with this script.)
+// Run on the terminal's machine through hc exec: $1 the terminal's folder, $2 RUN, then the
+// paths to try, as clicked (a relative one is in that folder). Takes the first that is a folder
+// or a file there and prints it; exits 2 when none is, naming the first. Exits 3 for a folder and
+// 4 for a binary file (a NUL byte in its first 8 KB); else checks that typort can reach Typort
+// Desktop and starts RUN with hc run. (hc exec ends whatever its command started, so typort's
+// own background agent would die with this script.)
 export const OPEN = String.raw`
-f=$1
-[ -n "$2" ] && cd "$2" 2>/dev/null
-case $f in "~") f=$HOME ;; "~/"*) f=$HOME/$(printf '%s\n' "$f" | sed 's|^~/||') ;; /*) ;; *) f=$(pwd)/$f ;; esac
+[ -n "$1" ] && cd "$1" 2>/dev/null
+run=$2
+shift 2
+f= first=
+for p in "$@"; do
+  case $p in "~") p=$HOME ;; "~/"*) p=$HOME/$(printf '%s\n' "$p" | sed 's|^~/||') ;; /*) ;; *) p=$(pwd)/$p ;; esac
+  [ -n "$first" ] || first=$p
+  if [ -d "$p" ] || [ -f "$p" ]; then f=$p; break; fi
+done
+[ -n "$f" ] || { echo "No such file there: $first" >&2; exit 2; }
+printf '%s\n' "$f"
 [ -d "$f" ] && exit 3
-[ -f "$f" ] || { echo "No such file there: $f" >&2; exit 1; }
 n=$(head -c 8192 "$f" | tr -dc '\000' | wc -c)
 [ $n -gt 0 ] && exit 4
 command -v node >/dev/null 2>&1 || for d in "$HOME"/.nvm/versions/node/*/bin "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
@@ -43,8 +53,71 @@ t=$(command -v typort 2>/dev/null) || t=$HOME/.typort/bin/typort
 ` + TOKEN + String.raw`
 "$t" doctor >/dev/null 2>&1 || { echo "Typort Desktop isn't reachable from there: is Typort running? typort-link status on the Mac shows each machine's link." >&2; exit 1; }
 h=$(command -v hc 2>/dev/null) || h=$HOME/.local/bin/hc
-"$h" run --bg --no-parent --rm --no-notify --cwd "$(dirname "$f")" --label "typort=$f" -- /bin/sh -c "$3" typort "$node" "$t" "$f" >/dev/null || { echo "hc couldn't start typort there" >&2; exit 1; }
+"$h" run --bg --no-parent --rm --no-notify --cwd "$(dirname "$f")" --label "typort=$f" -- /bin/sh -c "$run" typort "$node" "$t" "$f" >/dev/null || { echo "hc couldn't start typort there" >&2; exit 1; }
 `;
+
+// A path too long for its line that a program broke onto the next one itself (Claude Code: a
+// newline, then the indentation) is two lines to the terminal. Herdr joins them only for a file
+// it finds on this Mac, so from a terminal on another machine, or a pane hcs attached, the click
+// brings only the first line's part. These are the paths it may be, from what the terminal shows
+// (`hc read`, where a line the terminal wrapped itself is one line) and its width: wherever a
+// line ends with `raw` at the right edge, raw and the start of the next lines, while each of
+// them runs to the edge too. Longest first, the lowest lines first, without a closing period or
+// a :line suffix.
+export function brokenPaths(text, cols, raw) {
+  raw = String(raw ?? "");
+  if (!raw || !(cols > 0)) return [];
+  const lines = String(text ?? "").split("\n").map((l) => l.replace(/\s+$/u, ""));
+  const reaches = (line) => {
+    const w = cells(line);
+    return w > 0 && ((w - 1) % cols) + 1 + EDGE >= cols;
+  };
+  const found = [];
+  for (let i = lines.length - 2; i >= 0 && found.length < 8; i--) {
+    if (!lines[i].endsWith(raw) || !reaches(lines[i])) continue;
+    let joined = raw;
+    const here = [];
+    for (let j = i + 1; j < lines.length && j <= i + 4; j++) {
+      const m = lines[j].match(CONTINUED);
+      if (!m) break;
+      joined += m[1];
+      here.unshift(bare(joined));
+      if (m[0].length < lines[j].length || !reaches(lines[j])) break;
+    }
+    for (const p of here) if (p && !found.includes(p)) found.push(p);
+  }
+  return found.slice(0, 8);
+}
+
+// Cells a program may leave blank at the edge of its own width (Herdr's, in its vt.rs).
+const EDGE = 4;
+// The start of a line, without its indentation: Herdr's path characters (links.rs; its \w
+// counts letters and digits of any script).
+const CONTINUED = /^\s*([\p{L}\p{N}\p{M}_\-.~:\/?#@!$&*+;=%]+)/u;
+
+// Without a closing period, colon or semicolon, or a :line[:column], :start-end or #L… suffix.
+function bare(path) {
+  return path
+    .replace(/[.:;]+$/, "")
+    .replace(/(?::\d+(?:-L?\d+)?(?::\d+)?|#L\d+(?:-L?\d+)?)$/, "")
+    .replace(/[.:;]+$/, "");
+}
+
+// The cells a line takes: two for a wide character (CJK, full-width forms, most emoji), none
+// for a combining mark, joiner or variation selector.
+function cells(line) {
+  let n = 0;
+  for (const ch of line) {
+    const c = ch.codePointAt(0);
+    if (/\p{M}/u.test(ch) || c === 0x200d || (c >= 0xfe00 && c <= 0xfe0f)) continue;
+    const wide = (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0xa4cf && c !== 0x303f)
+      || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe4f)
+      || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6) || (c >= 0x1f300 && c <= 0x1faff)
+      || (c >= 0x20000 && c <= 0x3fffd);
+    n += wide ? 2 : 1;
+  }
+  return n;
+}
 
 // Editors' own links, which agent programs print for files: vscode://file/<path>:<line>:<col>.
 const EDITOR = /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf|antigravity):\/\/file(\/[^?#]*)/i;
