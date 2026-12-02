@@ -364,6 +364,42 @@ export function hcAttached(argv) {
 // terminals() by address (a Map passes through).
 export const addrMap = (terms) => (terms instanceof Map ? terms : new Map((terms ?? []).map((t) => [t.address, t])));
 
+// The other way: the argv of a pane or tab on this computer that opens `argv` (none: a shell) on
+// `machine` in `cwd` and attaches it, as hcs does. hcs-open (herdr-config herdr-app/bin, in
+// ~/.local/bin; home: this computer's) takes hc run's options (opts: labels, say) before the
+// program. What opens "here" from an hcs pane uses it: my-tabs (⌘T, ⌘D, ⌘⇧D, ⌘⇧W), my-new-menu
+// (the +), and my-pane's Fork with a copy in fork.js.
+export const hcsOpen = (home, machine, cwd, argv = [], opts = []) =>
+  [`${home}/.local/bin/hcs-open`, machine, ...(cwd ? ["--cwd", cwd] : []), ...opts, ...(argv?.length ? ["--", ...argv] : [])];
+
+// An hcs pane's terminal here and the session it shows there are two terminals, each with its own
+// turn count and herdr.seen; a terminal opened there would be one, seen everywhere once seen
+// (Herdr's docs/labels.md: seen while herdr.seen ≥ turn). Seen on one side, or marked unread
+// (herdr.seen = turn - 1), the other follows. Only a change of the label counts (someone looked,
+// on this computer or the phone), not a difference: the two turns go up a moment apart, and a turn
+// that just ended there is not seen here yet. was: each pair's labels when last read (empty at
+// first), from the last call. { now, writes: [{ terminal, seen }] }.
+export function seenMirror(terms, was = new Map()) {
+  const byAddr = addrMap(terms);
+  const label = (t) => t?.labels?.["herdr.seen"] ?? null;
+  const seen = (t) => label(t) !== null && label(t) !== "" && Number(label(t)) >= (t.turn ?? 0);
+  const now = new Map(), writes = [];
+  for (const t of byAddr.values()) {
+    if (t.state !== "live" || String(t.address).includes("/")) continue;
+    const shows = attachedOf(t.address, byAddr);
+    const there = shows?.machine ? shows.term : null;
+    if (!there || there.state !== "live") continue;
+    const key = `${t.address}>${there.address}`, cur = [label(t), label(there)], old = was.get(key);
+    now.set(key, cur);
+    if (!old || (cur[0] !== old[0]) === (cur[1] !== old[1])) continue; // first read, no change, or both
+    const [from, to] = cur[0] !== old[0] ? [t, there] : [there, t];
+    if (seen(from) === seen(to)) continue;
+    const want = seen(from) ? (to.turn ?? 0) : (to.turn ?? 0) - 1;
+    if (want >= 0) writes.push({ terminal: to.address, seen: want });
+  }
+  return { now, writes };
+}
+
 // A pane as what it shows (attachedOf): the attached terminal's program, for its name, its icon
 // and whether an agent runs there.
 export function asShown(p, terms) {

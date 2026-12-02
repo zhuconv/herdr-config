@@ -170,6 +170,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `herdr-app/mods/my-glow/`、`my-toast/`、`my-chrome/` | `⌘G` 窗格外框呼吸光晕、带真实会话名的右下角通知（完成提示音也由它播放：Herdr 自己的设成了静音文件，*Bg* 分组的 Agent 因此不响）、去 Logo 的紧凑侧栏顶条。 |
 | `herdr-app/mods/my-typort/` | `⌘`+点击处理（`link.js`）：经 `hc` 在被点终端所在的机器上运行 `typort <文件>`（`open.js`：在那边跑的脚本和取路径的逻辑）。 |
 | `herdr-app/mods/my-files/`、`my-changes/` | Herdr 自带 Files 和 Changes 面板的副本（Herdr 每次启动都会恢复它自己的版本）。只改了一处：在用 `hcs` 连到另一台机器 shell 的 pane 里，面板显示那台机器上的目录而不是本机的，Changes 也在那边提交。 |
+| `herdr-app/mods/my-new-menu/`、`herdr-app/bin/hcs-open` | Herdr 标签栏 **+** 菜单的副本；以及命令版的 `hcs`（`hcs` shell 函数就是调用它）：在另一台 `hc` 机器的指定目录开一个 shell，可以先在那边启动一个程序，再连到当前 pane。在用 `hcs` 连到另一台机器 shell 的 pane 里，`⌘T`、`⌘D` / `⌘⇧D`、菜单里的 *Split* 和 *New tab*、**+** 菜单（终端、agent、worktree）、**Fork** 和 `⌘⇧W` 都通过它开，所以会开在那台机器的那个目录，和在那边直接开的 pane 一样。 |
 | `herdr-app/mods/agent-switcher/` | `⌃Tab` / `⌃⇧Tab` 最近窗格切换弹窗（展示最近 Prompt 与回复卡片）。 |
 | `herdr-app/mods/agent-deck-*` | Overview 总览面板，来自 [zztalker/herdr-agent-deck](https://github.com/zztalker/herdr-agent-deck)。 |
 

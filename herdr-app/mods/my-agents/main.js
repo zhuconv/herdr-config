@@ -131,9 +131,12 @@ export default class Agents extends View {
     return this.bgWant.get(a.address) ?? inBg(termOf.get(a.address)?.labels);
   }
 
-  // A failed write puts the row back.
+  // A failed write puts the row back. A pane hcs attached a shell on another machine to: the
+  // session it shows gets the label too, which the phone's hub reads (projects.js attachedOf).
   setBg(address, on, cx) {
     this.bgWant.set(address, on);
+    const shows = attachedOf(address, terminals());
+    if (shows?.machine) hc(["label", shows.address, `${BG}=${on ? "1" : ""}`]).catch(() => {});
     cx.spawn(async (cx) => {
       let ok = false;
       try { ok = (await hc(["label", address, `${BG}=${on ? "1" : ""}`])).code === 0; } catch {}
@@ -473,6 +476,9 @@ export default class Agents extends View {
         .on_click((_e, cx) => {
           cx.stop_propagation();
           run("terminal.pin", { terminal: a.address, pinned: !isPinned });
+          // An hcs pane: the session it shows too, which the phone lists (projects.js attachedOf).
+          const shows = attachedOf(a.address, terminals());
+          if (shows?.machine) hc(["label", shows.address, `herdr.pinned=${isPinned ? "" : "1"}`]).catch(() => {});
           // Unpinned, it gives up its place: pinned again, it starts at the bottom.
           if (isPinned && this.places.get(a.address) !== Infinity) this.setPlaces([[a.address, null]], cx);
           // The row moves away from under the pointer, and no hover-out comes.

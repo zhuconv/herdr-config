@@ -170,6 +170,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `herdr-app/mods/my-glow/`, `my-toast/`, `my-chrome/` | Outer-border `⌘G` halo overlays, session-named notifications that also play the finish sound (Herdr's own is set to a silent file, so *Bg* agents stay quiet), and minimal top sidebar strip. |
 | `herdr-app/mods/my-typort/` | `⌘`-click handler (`link.js`): runs `typort <file>` on the clicked terminal's machine through `hc` (`open.js`: the script it runs there and the path it gets). |
 | `herdr-app/mods/my-files/`, `my-changes/` | Copies of Herdr's Files and Changes panels (Herdr restores its own at every start). One change: in a pane where `hcs` attached a shell on another machine, they show that machine's folder, not this Mac's, and Changes commits there. |
+| `herdr-app/mods/my-new-menu/`, `herdr-app/bin/hcs-open` | A copy of Herdr's tab-bar **+** menu, and `hcs` as a command (the `hcs` shell function calls it): a shell on another `hc` machine in a given folder, optionally starting a program there, attached in the pane. In a pane where `hcs` attached a shell on another machine, `⌘T`, `⌘D` / `⌘⇧D`, the menus' *Split* and *New tab*, the **+** menu (Terminal, agents, worktrees), **Fork** and `⌘⇧W` start it, so they open on that machine and folder, as a pane opened there would. |
 | `herdr-app/mods/agent-switcher/` | `⌃Tab` / `⌃⇧Tab` MRU popup with last prompt & reply cards. |
 | `herdr-app/mods/agent-deck-*` | Overview panel from [zztalker/herdr-agent-deck](https://github.com/zztalker/herdr-agent-deck). |
 

@@ -237,3 +237,9 @@ export function hcAttached(argv) {
   const rest = i < 0 ? [] : argv.slice(i + 1).map(String).filter((a) => a && !a.startsWith("-"));
   return rest.length ? rest[rest.length - 1] : null;
 }
+
+// A pane's argv that starts `argv` on `machine` in `cwd`, attached in it: hcs-open (herdr-config
+// herdr-app/bin), as my-projects model.js hcsOpen. A fork of a conversation a pane hcs attached shows
+// starts there.
+export const hcsOpen = (home, machine, cwd, argv = []) =>
+  [`${home}/.local/bin/hcs-open`, machine, ...(cwd ? ["--cwd", cwd] : []), ...(argv?.length ? ["--", ...argv] : [])];

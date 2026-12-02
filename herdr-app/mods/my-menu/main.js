@@ -65,8 +65,10 @@ function items(p, git) {
         ...(split ? [["Move to new tab", `my-tabs.split-out ${tg.terminal}`]] : []),
         ...(inTab
           ? [
-              ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
-              ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
+              // my-menu: through mods/my-tabs, which opens a pane hcs attached a shell on another
+              // machine to there too (projects.js hcsOpen); any other, as pane.split.
+              ["Split right", `my-tabs.split-right ${tg.pane}`],
+              ["Split down", `my-tabs.split-down ${tg.pane}`],
               ["Zoom", "pane.zoom", { pane: tg.pane }],
             ]
           : []),
@@ -87,7 +89,8 @@ function items(p, git) {
       return [
         ...(Array.isArray(p.extra) ? p.extra : []),
         ["Rename", "tab.rename", { id: tg.id }],
-        ["New tab", "tab.new", { space: tg.space }],
+        // my-menu: as ⌘T does (mods/my-tabs): in that tab's space, on its machine when hcs attached it.
+        ["New tab", `my-tabs.new-tab ${tg.id}`],
         // my-menu: as the tab's × and ⌘W do (mods/my-tabs): parked, ⌘⇧W brings it back, and
         // the bar's next tab shows, not the space's.
         ["Close", `my-tabs.close ${tg.id}`],

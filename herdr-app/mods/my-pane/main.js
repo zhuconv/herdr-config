@@ -14,7 +14,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home, layout, hc, exec, notify, terminals } from "herdr";
-import { agentOf, claudeIn, FIND, pick, keptFlags, forkArgv, forkSteps, boxReady, forks, renamedTo, noted, elsewhere, remoteArgv, shown } from "./fork.js";
+import { agentOf, claudeIn, FIND, pick, keptFlags, forkArgv, forkSteps, boxReady, forks, renamedTo, noted, elsewhere, remoteArgv, shown, hcsOpen } from "./fork.js";
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -81,20 +81,27 @@ function where(p) {
 // Starts a copy of the conversation the pane shows, to its right, in the conversation's folder on
 // its machine, or on the host its agent runs on, and names it. null when it started and took its
 // name; why not when it didn't start; { title, body } when it started with something left to do.
+// A pane hcs attached a shell on another machine to (fork.js shown): the conversation is the
+// attached terminal's, and the copy starts on that machine (`via`) in that folder (`here`, the
+// fallback folder everywhere below), attached beside the pane.
 async function startFork(p, cx) {
   const kind = agentOf(p);
   if (!kind) return "No agent runs in this pane.";
-  const got = JSON.parse((await hc(["get", p.terminal, "--json"])).stdout || "{}");
+  // Only from a terminal on this computer, where hcs-open is.
+  const shows = shown(p.terminal, p.cwd, terminals());
+  const follow = shows.attached && !p.terminal.includes("/") && Boolean(machineOf(shows.address));
+  const where = { via: follow ? machineOf(shows.address) : null, here: follow ? shows.cwd : p.cwd };
+  const got = JSON.parse((await hc(["get", follow ? shows.address : p.terminal, "--json"])).stdout || "{}");
   const fg = got.foreground ?? {};
-  if (kind === "claude") return forkClaude(p, got, fg);
+  if (kind === "claude") return forkClaude(p, got, fg, where);
   const at = noted(got.labels);
   if (!at) return kind === "codex"
     ? "Codex hasn't said which conversation this is. It says so after its first message here, if it was started with --no-daemon (the codex command in Herdr's terminals adds it)."
     : "Antigravity hasn't said which conversation this is yet. Send it a message, then fork.";
   const argv = forkArgv({ kind, session: at.session, flags: at.host ? [] : keptFlags(kind, fg.argv) });
   const before = new Set(panes().filter((x) => x.tab === p.tab).map((x) => x.terminal));
-  if (at.host) openBeside(p, remoteArgv(at.host, argv, at.cwd), p.cwd);
-  else openBeside(p, argv, at.cwd ?? fg.cwd ?? p.cwd);
+  if (at.host) openBeside(p, remoteArgv(at.host, argv, at.cwd), where.here, where.via);
+  else openBeside(p, argv, at.cwd ?? fg.cwd ?? where.here, where.via);
   const copy = await appeared(cx, p.tab, before);
   if (!copy) return "The copy's pane didn't show up.";
   return settle(cx, copy, kind, forkSteps(kind, sessionName(p)));
@@ -107,27 +114,30 @@ async function startFork(p, cx) {
 // node the pane reaches through ssh or idev. Never here: on a cluster this machine is the login
 // node. Its folder from Claude's record of it, which the cluster's shared home shows here too
 // (else the hook's).
-async function forkClaude(p, got, fg) {
-  const on = machineOf(p.terminal);
+async function forkClaude(p, got, fg, where) {
+  const on = where.via ?? machineOf(p.terminal);
   const want = claudeIn(fg.argv);
   if (want && fg.pid) {
     const r = await exec("/bin/sh", ["-c", FIND, "sh", String(fg.pid), want.attach ?? ""], { on, timeout: 15000 });
     const found = pick(r.stdout, want.attach);
     if (!found) return "Claude Code has no record of the conversation in this pane.";
-    openBeside(p, forkArgv({ ...found, name: sessionName(p) ?? found.name, flags: keptFlags("claude", fg.argv) }), found.cwd ?? p.cwd);
+    openBeside(p, forkArgv({ ...found, name: sessionName(p) ?? found.name, flags: keptFlags("claude", fg.argv) }), found.cwd ?? where.here, where.via);
     return null;
   }
   const away = elsewhere(got.labels);
   if (!away) return "Claude isn't running in this pane.";
   const r = await exec("/bin/sh", ["-c", FIND, "sh", "", "", away.session], { on, timeout: 15000 });
   const found = pick(r.stdout, away.session) ?? { session: away.session, cwd: null, name: null };
-  openBeside(p, remoteArgv(away.host, forkArgv({ ...found, name: sessionName(p) ?? found.name }), found.cwd ?? away.cwd), p.cwd);
+  openBeside(p, remoteArgv(away.host, forkArgv({ ...found, name: sessionName(p) ?? found.name }), found.cwd ?? away.cwd), where.here, where.via);
   return null;
 }
 
-function openBeside(p, argv, dir) {
+// argv in a pane to the right, in dir; on `via` (another machine, for a pane hcs attached) through
+// hcs-open there, the new pane's own folder being this pane's.
+function openBeside(p, argv, dir, via = null) {
   run("pane.focus", { pane: p.pane });
-  run("terminal.open", { argv, place: "right", ...(dir ? { folder: dir } : {}) });
+  if (via) run("terminal.open", { argv: hcsOpen(home(), via, dir, argv), place: "right", ...(p.cwd ? { folder: p.cwd } : {}) });
+  else run("terminal.open", { argv, place: "right", ...(dir ? { folder: dir } : {}) });
 }
 
 // The terminal of the pane that terminal.open just made in this tab (it says nothing back).

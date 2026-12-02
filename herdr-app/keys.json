@@ -87,7 +87,9 @@
     "alt-6": "my-projects.project-6",
     "alt-7": "my-projects.project-7",
     "alt-8": "my-projects.project-8",
-    "alt-9": "my-projects.project-9"
+    "alt-9": "my-projects.project-9",
+    "cmd-d": "my-tabs.split-right",
+    "cmd-shift-d": "my-tabs.split-down"
   },
   "terminal": {
     "cmd-f": "terminal.search",

@@ -19,6 +19,10 @@
 //   rollout-…-<id>.jsonl open, agy its conversation's ~/.gemini/antigravity-cli/presence/<id>.lock.
 //   All are read on the agent's machine just after ⌘W.
 // - A shell comes back as a shell.
+// - A pane hcs attached a shell on another machine to (projects.js attachedOf) comes back as one:
+//   a terminal here that opens a terminal there again through hcs-open (projects.js hcsOpen), in the same
+//   folder, with the agent's session resumed when one was found there (read on that machine at
+//   ⌘W), then this computer's shell, as after hcs.
 // - Anything else (a server, a script, ssh) is not started again: it gets a shell there,
 //   and a toast names the command.
 // A mod pane (a viewer) closes at once and doesn't come back; so do terminals closed with
@@ -37,6 +41,7 @@
 // dialog's "End all" made (`end`) ends everything running under its terminals
 // when they end.
 import { descendants, endEach } from "./workers.js";
+import { attachedOf, hcsOpen, BG } from "./projects.js";
 
 const AGENT_GRACE = 10 * 60 * 1000;
 const OTHER_GRACE = 60 * 1000;
@@ -47,6 +52,9 @@ const SHELLS = new Set(["zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh
 // How a terminal ended by itself (hc's reason): its program exited, or died of a signal.
 // "killed" is someone's close.
 const ENDED = new Set(["exited", "signaled"]);
+// The labels of the session an hcs pane shows that come back with it there: its pin and its Bg
+// group, which the phone reads there (my-agents puts them on both).
+const THERE = ["herdr.pinned", BG];
 // Login nodes, where agents never start (they run on compute nodes): the mods' LOGIN_NODES.
 const NO_AGENTS = ["vista", "vista2", "vista3"];
 
@@ -170,13 +178,13 @@ function keptFlags(kind, args) {
 // How each agent's command line names the session it resumes.
 const RESUMED = { claude: "--resume\\s+", codex: "\\bresume\\s+", agy: "(?<!\\S)(?:--conversation|--resume|-r)(?:=|\\s+)" };
 
-export function resumeLine(agent) {
+export function resumeArgv(agent) {
   const flags = keptFlags(agent.kind, agent.args);
-  const argv = agent.kind === "claude" ? ["claude", "--resume", agent.session, ...flags]
+  return agent.kind === "claude" ? ["claude", "--resume", agent.session, ...flags]
     : agent.kind === "agy" ? ["agy", "--conversation", agent.session, ...flags]
     : ["codex", "resume", ...flags, agent.session];
-  return argv.map(q).join(" ");
 }
+export const resumeLine = (agent) => resumeArgv(agent).map(q).join(" ");
 
 // How to start a terminal that has ended again: { argv, cwd, note }. `note` says what
 // didn't come back; the terminal's own labels and name come back only without one.
@@ -195,6 +203,19 @@ export function plan(pane, info) {
   if (shell) return { argv: [shell, "-l"], cwd, note: lost };
   if (!root) return { argv: ["sh", "-c", 'exec "${SHELL:-/bin/sh}" -l'], cwd, note: lost }; // nothing was learned about it
   return { argv: ["sh", "-c", 'exec "${SHELL:-/bin/sh}" -l'], cwd, note: `Not started again: ${root}` };
+}
+
+// How to start again a pane hcs attached a shell on another machine to (settle: info.hcs, what
+// ran there): a terminal here, in the pane's folder, whose login shell opens one there again
+// through hcs-open, in the folder it ran in, with the agent's session resumed when one was found,
+// and stays after it, as after hcs. home: this computer's home (where hcs-open is).
+export function planHcs(pane, hcs, home) {
+  const agent = hcs?.agent?.session ? hcs.agent : null;
+  const lost = !agent && pane.agent ? `${clean(pane.title) || "Its agent"}: no session found to resume on ${hcs.machine}; start it again by hand.` : null;
+  // Its labels there only when it really comes back (as start() does here).
+  const opts = lost ? [] : Object.entries(hcs.labels ?? {}).filter(([k, v]) => THERE.includes(k) && v).flatMap(([k, v]) => ["--label", `${k}=${v}`]);
+  const open = hcsOpen(home, hcs.machine, agent?.cwd ?? hcs.cwd ?? null, agent ? resumeArgv(agent) : [], opts);
+  return { argv: ["sh", "-c", 'exec "${SHELL:-/bin/sh}" -lic "$0"', `${open.map(q).join(" ")}; exec "$SHELL" -l`], cwd: pane.cwd ?? null, note: lost };
 }
 
 /** The agent a terminal ran as its own program ("claude", "codex" or "agy"), also through a
@@ -372,6 +393,18 @@ export class Reopener {
           const r = await this.h.exec("sh", ["-c", CAPTURE, "sh", String(d.pid)], { on: rec.machine, timeout: 20000 });
           Object.assign(info, parseCapture(r.stdout, d.labels?.["note.session"] ?? null));
         }
+        // A pane hcs attached a shell on another machine to: what runs there, read there. Only for
+        // a terminal on this computer, where hcs-open is.
+        const shows = rec.machine ? null : attachedOf(p.terminal, this.h.terminals());
+        if (shows?.machine) {
+          const e = JSON.parse((await this.h.hc(["get", shows.address, "--json"])).stdout || "{}");
+          const hcs = { machine: shows.machine, cwd: shows.cwd ?? null, labels: e.labels ?? {}, root: null, agent: null };
+          if (e.pid) {
+            const r = await this.h.exec("sh", ["-c", CAPTURE, "sh", String(e.pid)], { on: shows.machine, timeout: 20000 });
+            Object.assign(hcs, parseCapture(r.stdout, e.labels?.["note.session"] ?? null));
+          }
+          info.hcs = hcs;
+        }
         rec.info[p.terminal] = info;
       } catch (err) {
         console.log("my-tabs reopen: capture", p.terminal, String(err?.message ?? err));
@@ -401,6 +434,15 @@ export class Reopener {
     };
     const live = new Map(this.h.terminals().map((t) => [t.address, t]));
     const shown = new Set(this.h.panes().map((p) => p.terminal).filter(Boolean));
+    // A pane hcs attached that must start again needs its other machine too.
+    const off = rec.panes.filter((p) => !shown.has(p.terminal) && live.get(p.terminal)?.state !== "live")
+      .map((p) => rec.info?.[p.terminal]?.hcs?.machine).find((m) => m && !this.ready(m));
+    if (off) {
+      this.closed.push(rec);
+      this.save();
+      this.h.notify({ title: `${off} isn't connected`, body: "⌘⇧W again once it is.", level: "warning", timeout: 5000 });
+      return;
+    }
     const notes = [];
     const back = {}; // closed terminal -> the one that shows it again
     const twins = []; // agents whose session already runs again in another terminal
@@ -411,9 +453,9 @@ export class Reopener {
         if (r.code === 0) { back[p.terminal] = p.terminal; continue; }
       }
       const info = rec.info?.[p.terminal] ?? null;
-      const twin = runningAs(this.h.terminals(), info?.agent?.session, p.terminal);
+      const twin = runningAs(this.h.terminals(), (info?.hcs ?? info)?.agent?.session, p.terminal);
       if (twin) { twins.push(twin); continue; }
-      const how = plan(p, info);
+      const how = info?.hcs ? planHcs(p, info.hcs, this.h.home()) : plan(p, info);
       const address = await this.start(rec, info, how);
       if (address) {
         back[p.terminal] = address;

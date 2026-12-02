@@ -1,0 +1,40 @@
+#!/bin/zsh -f
+# hcs-open <machine> [--cwd <folder>] [hc run options] [-- <program> <args>…]
+# hcs as a command (the hcs function in ~/.zshrc calls it), which a Herdr mod can start in a new
+# pane or tab: a terminal on <machine>, this terminal's hc child (so it ends with it, label
+# hcs=1), started in <folder> (gone there: the home) and attached here. A program runs through
+# that machine's login shell, as Herdr starts one there, and a login shell stays when it ends;
+# with none, the login shell itself.
+# The mods start it so that a pane hcs attached a shell on another machine to works like one
+# opened there: ⌘T, ⌘D and ⌘⇧D, the + menu, Fork and ⌘⇧W open on that machine (herdr-app/mods,
+# my-projects/model.js hcsOpen).
+emulate -L zsh
+path=($HOME/.local/bin /opt/homebrew/bin /usr/local/bin $path)
+if (( ! $# )) || [[ $1 == -* ]]; then
+  print -u2 "usage: hcs-open <machine> [--cwd <folder>] [hc run options] [-- <program> <args>…]"
+  exit 2
+fi
+m=$1; shift
+local -a opts prog
+while (( $# )); do
+  if [[ $1 == -- ]]; then shift; prog=("$@"); break; fi
+  opts+=("$1"); shift
+done
+local -a cmd
+# Herdr's way to start a program on another machine: through the login shell, which stays after it.
+(( $#prog )) && cmd=(-- sh -c 'exec "${SHELL:-/bin/sh}" -lic '\''"$@"; exec "$0" -li'\'' "${SHELL:-/bin/sh}" "$@"' sh "${prog[@]}")
+start() { hc run --bg --on "$m" --rm --no-notify --label hcs=1 --json "$@" "${cmd[@]}" 2>&1 }
+out=$(start "${opts[@]}")
+addr=$(print -r -- "$out" | jq -rR 'fromjson? | .address // empty')
+if [[ -z $addr && ${opts[(I)--cwd]} -gt 0 ]]; then
+  # Its folder is gone there: the machine's home instead, as ⌘⇧W does.
+  i=${opts[(I)--cwd]}
+  out=$(start "${(@)opts[1,i-1]}" "${(@)opts[i+2,-1]}")
+  addr=$(print -r -- "$out" | jq -rR 'fromjson? | .address // empty')
+fi
+if [[ -z $addr ]]; then
+  msg=$(print -r -- "$out" | jq -rR 'fromjson? | .error // empty | .message + (if .hint then " (" + .hint + ")" else "" end)')
+  print -u2 "hcs-open: ${msg:-$out}"
+  exit 1
+fi
+exec hc attach "$addr"

@@ -304,7 +304,7 @@ for item in "${ITEMS[@]}"; do
   mkdir -p "$(dirname "${dst%/}")"
   rsync -a --delete "${SKIP[@]}" "$src" "$dst"
 done
-chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/agy-edit-guard" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md" "$HOME/.local/bin/hcme" "$HOME/.local/bin/typort-link"
+chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/agy-edit-guard" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md" "$HOME/.local/bin/hcme" "$HOME/.local/bin/typort-link" "$HOME/.local/bin/hcs-open"
 
 # Skills are laid out as `npx skills` installs them: one copy in ~/.agents/skills (paths.sh puts it
 # there), which Codex and the Antigravity CLI read, and a link to it in ~/.claude/skills for Claude Code.

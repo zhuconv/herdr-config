@@ -13,7 +13,7 @@ import { paneBox, rings, strips } from "./glow.js";
 import { Jobs, attachedTo, fromRecord, fromNote, matches } from "./jobs.js";
 import { Recent } from "./recent.js";
 import { openPeek } from "./peek.js";
-import { tabsOf, agentKeys, withBackground, tabProject, tabGroups, nthTab, replacement, dropZone, withDirColors, place, withGroup, shortPath, ownerOf, starters, LOCAL_KEY, inBg, toastRings } from "./projects.js";
+import { tabsOf, agentKeys, withBackground, tabProject, tabGroups, nthTab, replacement, dropZone, withDirColors, place, withGroup, shortPath, ownerOf, starters, attachedOf, hcsOpen, seenMirror, LOCAL_KEY, inBg, toastRings } from "./projects.js";
 import { mergeLayout, swapOrder, localId } from "./layoutdoc.js";
 import { CHECK_EVERY, HOLD, HeldNotice, readyKey, installedKey, about, notice } from "./updatecheck.js";
 import { openReport, reportView } from "./updateview.js";
@@ -122,7 +122,7 @@ export default class Tabs extends View {
       if (name === "tab.rename") this.namer.expect(args?.id, args?.name);
       return run(name, args);
     };
-    this.reopen = new Reopener({ spaces, panes, terminals, focused, machines, run: runOwn, hc, exec, notify },
+    this.reopen = new Reopener({ spaces, panes, terminals, focused, machines, run: runOwn, hc, exec, notify, home },
       { get: (k) => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) });
     this.agentPanes = null; // each agent pane's paneSnap as last drawn: an agent that ends by itself can come back
     this.commands = cx.spawn(async (cx) => {
@@ -146,7 +146,12 @@ export default class Tabs extends View {
             else if (arg.startsWith("space ")) await this.endSpace(cx, arg.slice(6).trim(), end);
             else this.closeTab(cx, arg, true, end);
           }
-          else if (c === "new-tab") this.newTab();
+          // "new-tab [<tab>]": ⌘T, and the tab menu's New tab (mods/my-menu) with its tab.
+          else if (c === "new-tab" || c.startsWith("new-tab ")) this.newTab(c.slice(8).trim() || null);
+          // "split-right|split-down [<pane>]": ⌘D and ⌘⇧D (keys.json), and the pane menu's Split
+          // right and Split down (mods/my-menu) with their pane.
+          else if (c === "split-right" || c.startsWith("split-right ")) this.split("right", c.slice(12).trim() || null);
+          else if (c === "split-down" || c.startsWith("split-down ")) this.split("down", c.slice(11).trim() || null);
           else if (c === "reopen") await this.reopen.reopen(cx);
           else if (c === "waiting" || c === "waiting away") this.goWaiting(cx, c === "waiting away");
           // "glow": the focused pane's halo, as after ⌘G.
@@ -202,6 +207,7 @@ export default class Tabs extends View {
     this.attached = new Map(); // terminal → what it attached to: an id, its start, or a name
     this.remote = new Map(); // another machine's such terminal → { raw: its note.bg as last read, key }
     this.written = new Map(); // terminal → its note.job as last written
+    this.seenWas = new Map(); // hcs panes' herdr.seen here and there, as mirrorSeen last read them
     this.watchJobs(cx);
     // Herdr doesn't redraw the bar while its window isn't in front, so then another machine's
     // labels are looked at every 2 s, in Herdr's own list of terminals: nothing goes over the network.
@@ -333,6 +339,14 @@ export default class Tabs extends View {
     });
   }
 
+  // Seen on an hcs pane (Herdr marks it as you look here) and on the session it shows (the phone's
+  // hub marks that one as you open it there) go together, as on one terminal (projects.js seenMirror).
+  mirrorSeen(terms) {
+    const { now, writes } = seenMirror(terms, this.seenWas);
+    this.seenWas = now;
+    for (const w of writes) hc(["label", w.terminal, `herdr.seen=${w.seen}`]).catch(() => {});
+  }
+
   // Every record here read once: from now on changes are news, and labels can be written.
   started() {
     this.jobs.settle(this.fresh);
@@ -349,12 +363,17 @@ export default class Tabs extends View {
   // Which session each `claude attach` pane shows: Herdr's list of terminals has what each one
   // runs (foreground.argv). Noted as Herdr redraws the bar, which it does when panes come and go
   // and when what they run changes. A pane that stopped showing one loses its label.
+  // In a pane hcs attached a shell on another machine to (projects.js attachedOf), the attached
+  // terminal runs it: that one is noted, as another machine's.
   mapJobs(terms) {
     const reported = new Set(agents().map((a) => a.pane)), byAddr = new Map(terms.map((x) => [x.address, x]));
     const now = new Map();
     for (const p of panes()) {
-      const id = p.terminal && !reported.has(p.pane) ? attachedTo(byAddr.get(p.terminal)?.foreground?.argv) : null;
-      if (id) now.set(p.terminal, id);
+      if (!p.terminal || reported.has(p.pane)) continue;
+      const shows = attachedOf(p.terminal, byAddr);
+      const t = shows?.machine ? shows.address : p.terminal;
+      const id = attachedTo(byAddr.get(t)?.foreground?.argv);
+      if (id) now.set(t, id);
     }
     for (const t of [...this.attached.keys()]) {
       if (now.has(t)) continue;
@@ -425,7 +444,9 @@ export default class Tabs extends View {
   // terminal is on screen (in the shown tab, not behind another pane's zoom).
   looking(terminal) {
     if (!window()?.active) return false;
-    const all = panes(), p = all.find((x) => x.terminal === terminal), tab = focused()?.tab;
+    // Its pane, or the pane hcs attached it in (projects.js attachedOf).
+    const all = panes(), ts = terminals(), tab = focused()?.tab;
+    const p = all.find((x) => x.terminal === terminal) ?? all.find((x) => x.terminal && attachedOf(x.terminal, ts)?.address === terminal);
     return Boolean(p && tab && p.tab === tab && !all.some((x) => x.tab === tab && x.zoomed && x.pane !== p.pane));
   }
 
@@ -716,12 +737,43 @@ export default class Tabs extends View {
     for (const t of terms) await hc(["kill", t]).catch(() => {});
   }
 
-  // ⌘T ("new-tab" in keys.json): a new tab in the shown space, as Herdr's tab.new. On a machine
-  // that can't be reached, a local terminal instead.
-  newTab() {
+  // ⌘T ("new-tab" in keys.json): a new tab in the shown space, as Herdr's tab.new; tabId (the tab
+  // menu's New tab): in that tab's space. On a machine that can't be reached, a local terminal
+  // instead. From a pane hcs attached a shell on another machine to (the focused one, or the
+  // tab's first), a terminal on that machine in that folder, attached in the new tab, as a tab
+  // opened beside one on that machine would hold (projects.js hcsOpen).
+  newTab(tabId = null) {
+    const ps = panes();
+    const p = tabId ? ps.find((x) => x.tab === tabId && x.terminal) : ps.find((x) => x.pane === focused()?.pane);
+    const space = tabId ? spaces().find((s) => (s.tabs ?? []).some((t) => t.id === tabId))?.id : undefined;
+    const shows = this.attachedHere(p);
+    if (shows) {
+      if (down(shows.machine)) return this.offline(shows.machine);
+      return run("tab.new", { ...(space ? { space } : {}), ...(p.cwd ? { folder: p.cwd } : {}), argv: hcsOpen(home(), shows.machine, shows.cwd) });
+    }
+    if (space) return run("tab.new", { space });
     const at = this.shownMachine();
     if (down(at)) this.offline(at);
     else run("tab.new");
+  }
+
+  // ⌘D / ⌘⇧D: a split as Herdr's pane.split (paneId: the menu's pane, else the focused one). From
+  // a pane hcs attached a shell on another machine to: a terminal on that machine in that folder,
+  // attached in the new pane (projects.js hcsOpen).
+  split(direction, paneId = null) {
+    const p = panes().find((x) => x.pane === (paneId ?? focused()?.pane));
+    const shows = this.attachedHere(p);
+    if (shows && !down(shows.machine)) run("pane.split", { direction, pane: p.pane, argv: hcsOpen(home(), shows.machine, shows.cwd) });
+    else run("pane.split", { direction, ...(paneId ? { pane: paneId } : {}) });
+  }
+
+  // What a pane hcs attached a shell on another machine to shows (projects.js attachedOf): that
+  // machine and its program's folder; null for any other pane, for an attach to this computer's
+  // own terminal (a split there is an ordinary one), and for a pane of another machine's terminal
+  // (hcs-open is this computer's).
+  attachedHere(p) {
+    const shows = p?.terminal && !p.terminal.includes("/") ? attachedOf(p.terminal, terminals()) : null;
+    return shows?.machine ? shows : null;
   }
 
   // The machine of the tab on screen (of the shown space when no pane has focus); null: this computer.
@@ -1302,6 +1354,7 @@ export default class Tabs extends View {
     this.mapJobs(terms);
     this.readRemote(terms);
     this.lookJobs();
+    this.mirrorSeen(terms);
     const { st, project, groups } = this.bar();
     if (this.published !== project) { this.published = project; setShared(SHOWN, { project }); }
     // Each directory's color (the left panel gives most; this one, to directories with no pill):
@@ -1369,7 +1422,7 @@ export default class Tabs extends View {
         // One pane of a split let go here becomes a tab of its own.
         .when(Boolean(to?.blank), (el) => el.child(h_flex().h(29).px(12).ml(6).flex_none().items_center().rounded(7)
           .bg(t.hover).text_size(12).text_color(t.muted).child("New tab"))))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+      .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 512 })))
       .child(overviewButton)
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))

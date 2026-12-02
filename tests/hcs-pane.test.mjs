@@ -119,3 +119,122 @@ test('title.js: the window title names the project and program an hcs pane shows
   const panes = [{ pane: 'p1', tab: 'tb1', terminal: 't5', cwd: '/Users/me/web-app', title: '~', program: hcProg }];
   assert.equal(windowTitle({ pane: 'p1', terminal: 't5' }, { panes, terminals: withProgs(zsh), tabs: [], state }), 'Herdr — shop · zsh');
 });
+
+// hcs-open: hcs as a command the mods start in a new pane or tab. A fake hc records its calls.
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readFileSync, realpathSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+function hcsOpen(args, { folderGone = false } = {}) {
+  const h = realpathSync(mkdtempSync(join(tmpdir(), 'hcs-open-')));
+  mkdirSync(join(h, '.local/bin'), { recursive: true });
+  writeFileSync(join(h, '.local/bin/hc'), [
+    '#!/bin/sh',
+    'printf "%s\\n" "$*" >>"$HOME/hc.log"',
+    'case "$1" in',
+    '  run) if [ -e "$HOME/gone" ] && printf "%s\\n" "$@" | grep -qx -- --cwd; then echo \'{"error":{"message":"no such folder","hint":"check it"}}\'; exit 1; fi',
+    '       echo \'{"address":"gpu1/t9","state":"live"}\' ;;',
+    '  attach) echo "attached $2" ;;',
+    'esac',
+  ].join('\n'));
+  chmodSync(join(h, '.local/bin/hc'), 0o755);
+  if (folderGone) writeFileSync(join(h, 'gone'), '');
+  const r = spawnSync('zsh', ['-f', `${root}/herdr-app/bin/hcs-open`, ...args], { env: { HOME: h, PATH: '/usr/bin:/bin' }, encoding: 'utf8' });
+  return { code: r.status, out: r.stdout, err: r.stderr, calls: existsSync(join(h, 'hc.log')) ? readFileSync(join(h, 'hc.log'), 'utf8').trim().split('\n') : [] };
+}
+
+test('hcs-open: a terminal on the machine, its hc child labeled hcs, attached here', () => {
+  const r = hcsOpen(['gpu1', '--cwd', '/home/me/shop-api']);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.calls, ['run --bg --on gpu1 --rm --no-notify --label hcs=1 --json --cwd /home/me/shop-api', 'attach gpu1/t9']);
+  assert.equal(r.out.trim(), 'attached gpu1/t9');
+});
+
+test('hcs-open: a program runs through the login shell there, which stays (as Herdr starts one)', () => {
+  const r = hcsOpen(['gpu1', '--cwd', '/home/me/shop-api', '--', 'claude', '--resume', 'abc', '-n', 'two words']);
+  assert.equal(r.calls[0], 'run --bg --on gpu1 --rm --no-notify --label hcs=1 --json --cwd /home/me/shop-api -- sh -c '
+    + 'exec "${SHELL:-/bin/sh}" -lic \'"$@"; exec "$0" -li\' "${SHELL:-/bin/sh}" "$@" sh claude --resume abc -n two words');
+});
+
+test('hcs-open: a folder gone there falls back to the home; a failure says why', () => {
+  let r = hcsOpen(['gpu1', '--cwd', '/home/me/gone'], { folderGone: true });
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.calls.slice(1), ['run --bg --on gpu1 --rm --no-notify --label hcs=1 --json', 'attach gpu1/t9']);
+  r = hcsOpen([]);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /usage: hcs-open/);
+});
+
+// Opening "here" from an hcs pane: the mods start hcs-open with what to open there.
+const reopen = await import(pathToFileURL(`${root}/herdr-app/mods/my-tabs/reopen.js`));
+
+test('hcsOpen: hcs-open with the machine, the folder, hc run options, then the program', () => {
+  assert.deepEqual(model.hcsOpen('/Users/me', 'gpu1', '/home/me/shop-api'), ['/Users/me/.local/bin/hcs-open', 'gpu1', '--cwd', '/home/me/shop-api']);
+  assert.deepEqual(model.hcsOpen('/Users/me', 'gpu1', null, ['claude', '--resume', 'abc'], ['--label', 'herdr.pinned=1']),
+    ['/Users/me/.local/bin/hcs-open', 'gpu1', '--label', 'herdr.pinned=1', '--', 'claude', '--resume', 'abc']);
+  // my-pane's Fork carries a copy (mods import nothing from each other).
+  for (const args of [['/Users/me', 'gpu1', '/home/me/shop-api'], ['/Users/me', 'gpu1', '/home/me/a b', ['codex', 'fork', 'x']]]) {
+    assert.deepEqual(pane.hcsOpen(...args), model.hcsOpen(...args));
+  }
+});
+
+test('seenMirror: seen on one side of an hcs pane is seen on the other, only when someone looked', () => {
+  // t5's own turn count and the session's differ; each is seen while herdr.seen ≥ its turn.
+  const terms = (here, there, turns = [3, 8]) => {
+    const ts = all();
+    Object.assign(ts[0], { turn: turns[0], labels: here === null ? {} : { 'herdr.seen': String(here) } });
+    Object.assign(ts[1], { turn: turns[1], labels: { ...ts[1].labels, ...(there === null ? {} : { 'herdr.seen': String(there) }) } });
+    return ts;
+  };
+  let r = model.seenMirror(terms(2, 7));
+  assert.deepEqual(r.writes, [], 'the first read only notes them');
+  // Looked at here: Herdr raised t5's; the session there follows at its own turn.
+  r = model.seenMirror(terms(3, 7), r.now);
+  assert.deepEqual(r.writes, [{ terminal: 'gpu1/t44', seen: 8 }]);
+  // That write comes back: nothing more.
+  r = model.seenMirror(terms(3, 8), r.now);
+  assert.deepEqual(r.writes, []);
+  // A turn ended there, and a moment later here: no one looked, nothing written.
+  r = model.seenMirror(terms(3, 8, [3, 9]), r.now);
+  assert.deepEqual(r.writes, []);
+  r = model.seenMirror(terms(3, 8, [4, 9]), r.now);
+  assert.deepEqual(r.writes, []);
+  // Opened on the phone: its hub raised the session's; t5 follows.
+  r = model.seenMirror(terms(3, 9, [4, 9]), r.now);
+  assert.deepEqual(r.writes, [{ terminal: 't5', seen: 4 }]);
+  r = model.seenMirror(terms(4, 9, [4, 9]), r.now);
+  assert.deepEqual(r.writes, []);
+  // Marked unread here (turn - 1): unread there too.
+  r = model.seenMirror(terms(3, 9, [4, 9]), r.now);
+  assert.deepEqual(r.writes, [{ terminal: 'gpu1/t44', seen: 8 }]);
+  // A session there never seen anywhere (no label) joins when it is seen here.
+  r = model.seenMirror(terms(3, null, [4, 9]));
+  r = model.seenMirror(terms(4, null, [4, 9]), r.now);
+  assert.deepEqual(r.writes, [{ terminal: 'gpu1/t44', seen: 9 }]);
+  // Both changed at once: left alone.
+  r = model.seenMirror(terms(3, 8, [4, 9]));
+  r = model.seenMirror(terms(4, 7, [4, 9]), r.now);
+  assert.deepEqual(r.writes, []);
+});
+
+test('reopen planHcs: an hcs pane comes back attached there, its agent resumed, then a shell here', () => {
+  const p = { terminal: 't5', cwd: '/Users/me/web-app', title: '✳ shop api', agent: true };
+  const hcs = {
+    machine: 'gpu1', cwd: '/home/me/shop-api', labels: { hcs: '1', 'herdr.pinned': '1', 'my-agents.bg': '', 'note.session': 'x' },
+    root: 'zsh -l', agent: { kind: 'claude', depth: 1, args: 'claude --model opus --resume 0c7a…', session: '0c7a1b2c-1111-4222-8333-444455556666', cwd: '/home/me/shop-api/svc' },
+  };
+  let how = reopen.planHcs(p, hcs, '/Users/me');
+  assert.equal(how.note, null);
+  assert.equal(how.cwd, '/Users/me/web-app');
+  assert.deepEqual(how.argv.slice(0, 3), ['sh', '-c', 'exec "${SHELL:-/bin/sh}" -lic "$0"']);
+  assert.equal(how.argv[3], '/Users/me/.local/bin/hcs-open gpu1 --cwd /home/me/shop-api/svc --label herdr.pinned=1 -- claude --resume 0c7a1b2c-1111-4222-8333-444455556666 --model opus; exec "$SHELL" -l');
+  // No session found there: a shell there, said so, and its labels stay behind.
+  how = reopen.planHcs(p, { ...hcs, agent: null }, '/Users/me');
+  assert.equal(how.argv[3], '/Users/me/.local/bin/hcs-open gpu1 --cwd /home/me/shop-api; exec "$SHELL" -l');
+  assert.match(how.note, /shop api: no session found to resume on gpu1/);
+  // A shell pane: a shell there, its pin back.
+  how = reopen.planHcs({ ...p, agent: false }, { ...hcs, agent: null }, '/Users/me');
+  assert.equal(how.argv[3], '/Users/me/.local/bin/hcs-open gpu1 --cwd /home/me/shop-api --label herdr.pinned=1; exec "$SHELL" -l');
+  assert.equal(how.note, null);
+});
