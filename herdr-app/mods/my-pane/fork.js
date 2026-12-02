@@ -214,3 +214,25 @@ export function remoteArgv(host, argv, cwd) {
   const line = `exec ssh -t -o StrictHostKeyChecking=accept-new "$1" "HC_TERMINAL_ID=$HC_TERMINAL_ID HC_VIA=$(hostname -s) bash -lic $2"`;
   return ["/bin/sh", "-c", line, "sh", host, sq(start)];
 }
+
+// What a terminal shows: its own program, or, through `hc attach <address>` (hcs attaches a shell
+// on another machine in the pane it was typed in), the attached terminal's. Then its address and
+// the folder its program runs in (Claude's, say), else the folder the agent hook noted, else the
+// terminal's. Without a foreground program to go by, a live hcs shell under the terminal (label
+// hcs: its hc child) counts as attached. all: Herdr's terminals(). { address, cwd, attached }.
+export function shown(address, cwd, all) {
+  const fg = all.find((t) => t.address === address)?.foreground?.argv;
+  const to = fg ? hcAttached(fg)
+    : all.filter((t) => t.parent === address && t.labels?.hcs && t.state === "live").map((t) => t.address).pop() ?? null;
+  if (!to) return { address, cwd: cwd ?? null, attached: false };
+  const it = all.find((t) => t.address === to);
+  return { address: to, cwd: it?.foreground?.cwd || it?.labels?.["note.cwd"] || it?.cwd || null, attached: true };
+}
+
+// The address `hc attach` was given in a foreground argv; null for any other program.
+export function hcAttached(argv) {
+  if (!Array.isArray(argv) || !["hc", "herdr-core"].includes(String(argv[0] ?? "").split("/").pop())) return null;
+  const i = argv.indexOf("attach");
+  const rest = i < 0 ? [] : argv.slice(i + 1).map(String).filter((a) => a && !a.startsWith("-"));
+  return rest.length ? rest[rest.length - 1] : null;
+}

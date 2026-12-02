@@ -5,12 +5,14 @@
 // starts `typort open -f` in a terminal of its own there, which goes when the file's tab closes.
 // Typort's agent there reaches this Mac over the port typort-link keeps open (herdr-config's
 // typort/typort-link), with the token typort-link keeps in ~/.typort/token there.
+// A pane hcs attached a shell on another machine to is this Mac's terminal running `hc attach`:
+// its clicks go to the attached terminal's machine and folder (open.js placeOf).
 // Folders and binary files go on to Herdr's own handling here (a toast says so for another
 // machine's, which Herdr can't open), and so do other URLs. Every click is noted in
 // ~/.local/state/typort-link/clicks.log (typort-link status shows the last ones).
 
-import { exec, notify } from "herdr";
-import { OPEN, RUN, pathOf } from "./open.js";
+import { exec, notify, terminals } from "herdr";
+import { OPEN, RUN, pathOf, placeOf } from "./open.js";
 
 const NOTE = 'd=$HOME/.local/state/typort-link; mkdir -p "$d" && printf "%s\\t%s\\t%s\\t%s\\n" "$(date "+%F %T")" "$1" "$2" "$3" >>"$d/clicks.log"';
 
@@ -24,15 +26,17 @@ function firstError(r) {
 }
 
 export async function handleLink({ link, source }) {
-  const machine = source.machine || null;
-  const path = pathOf(link);
+  const at = placeOf(source, terminals());
+  const machine = at.machine;
+  // Through an attach, Herdr checked the text against this Mac's folder, which isn't the session's.
+  const path = pathOf(at.attached ? { ...link, path: null } : link);
   if (!path || /[\r\n\0]/.test(path)) {
     if (link.kind === "file") note(machine, link.raw, "passed: no path in it");
     return "pass";
   }
   let r;
   try {
-    r = await exec("/bin/sh", ["-c", OPEN, "my-typort", path, source.cwd || "", RUN], { on: machine, timeout: 25000 });
+    r = await exec("/bin/sh", ["-c", OPEN, "my-typort", path, at.cwd, RUN], { on: machine, timeout: 25000 });
   } catch (e) {
     note(machine, path, `failed: ${e?.message || e}`);
     notify({ title: "Typort couldn't open it", body: String(e?.message || e), level: "warning" });

@@ -13,8 +13,8 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layout, hc, exec, notify } from "herdr";
-import { agentOf, claudeIn, FIND, pick, keptFlags, forkArgv, forkSteps, boxReady, forks, renamedTo, noted, elsewhere, remoteArgv } from "./fork.js";
+import { panes, props, run, theme, home, layout, hc, exec, notify, terminals } from "herdr";
+import { agentOf, claudeIn, FIND, pick, keptFlags, forkArgv, forkSteps, boxReady, forks, renamedTo, noted, elsewhere, remoteArgv, shown } from "./fork.js";
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -65,14 +65,16 @@ const machineOf = (address) => {
   return a.includes("/") ? a.slice(0, a.lastIndexOf("/")) : null;
 };
 
-// Where a pane's terminal runs: its folder (home as ~), after its machine when that's another
-// one ("gpu1 · ~"): a worker kept as a tab sits with its starter, whose folder its tab shows. Another
-// machine's home is guessed as the left panel does (/home/<user>, /Users/<user>, TACC's
-// /home1/<group>/<user>).
+// Where what a pane shows runs: its folder (home as ~), after its machine when that's another
+// one ("gpu1 · ~"): a worker kept as a tab sits with its starter, whose folder its tab shows. A
+// pane hcs attached a shell on another machine to shows that machine and the folder its program
+// runs in (fork.js shown). Another machine's home is guessed as the left panel does
+// (/home/<user>, /Users/<user>, TACC's /home1/<group>/<user>).
 function where(p) {
-  const machine = machineOf(p.terminal);
-  if (!machine) return folder(p.cwd);
-  const cwd = String(p.cwd ?? "").replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, "~").replace(/^\/home\d+\/\d+\/[^/]+(?=\/|$)/, "~");
+  const at = shown(p.terminal, p.cwd, terminals());
+  const machine = machineOf(at.address);
+  if (!machine) return folder(at.cwd);
+  const cwd = String(at.cwd ?? "").replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, "~").replace(/^\/home\d+\/\d+\/[^/]+(?=\/|$)/, "~");
   return `${machine} · ${cwd || "~"}`;
 }
 
