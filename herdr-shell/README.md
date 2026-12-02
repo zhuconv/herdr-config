@@ -22,8 +22,9 @@ How it loads:
   - The machine label is hc's core name, which is the Mac's name for the machine, wherever the
     pane's core runs (its socket `HC_TERMINAL_SOCKET` is on this host); elsewhere, e.g. an idev
     shell on a compute node, the host's own name (c6xx-xxx). A new server needs no entry for it.
-  - The codex wrapper (`~/.local/share/agent-note/codex.sh`, `--no-daemon` in hc terminals) and
-    `hcme`, which `~/.bashrc` and `~/.zshrc` also define.
+  - The codex wrapper (`~/.local/share/agent-note/codex.sh`, `--no-daemon` in hc terminals),
+    which `~/.bashrc` and `~/.zshrc` also load. (`hcme` is a command in `~/.local/bin`, from
+    herdr-config's install.sh, so every shell finds it, an agent's included.)
   - conda's shell function from its `conda.sh` when zsh lacks it (no Python run); conda leaves
     PS1 alone (`CONDA_CHANGEPS1=false`): the prompt shows the env. `nvm` loads on first use.
 - Servers whose login shell is bash: `~/.bashrc` runs as before (PATH, nvm, HF_HOME, tokens),

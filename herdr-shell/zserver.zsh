@@ -33,10 +33,10 @@ fi
 
 source $HOME/.config/herdr-shell/zshrc.zsh
 
-# The codex wrapper (--no-daemon in hc terminals, so the agent-note hook knows the terminal) and
-# hcme. ~/.bashrc and ~/.zshrc define them too, but a pane handed over from bash reads neither.
+# The codex wrapper (--no-daemon in hc terminals, so the agent-note hook knows the terminal).
+# ~/.bashrc and ~/.zshrc load it too, but a pane handed over from bash reads neither. (hcme is a
+# command in ~/.local/bin, from herdr-config's install.sh, so every shell finds it.)
 if [[ -f $HOME/.local/share/agent-note/codex.sh ]]; then source $HOME/.local/share/agent-note/codex.sh; fi
-hcme() { if [ -z "$HC_TERMINAL_ID" ]; then echo "hcme: not in an hc terminal" >&2; return 1; fi; echo "$(hc server status --json | jq -r .core.name)/$HC_TERMINAL_ID"; }  # hcme: this terminal's hc address (machine/tN)
 
 # conda's shell function when this zsh lacks it (bash had it): conda.sh defines it without
 # running Python. The prompt shows the env, so conda leaves PS1 alone.

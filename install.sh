@@ -2,7 +2,7 @@
 # Sets this Mac's Herdr up like the others: keys, the my-main layout, the mods, the theme,
 # the Claude Code (and Codex, and Antigravity CLI) hook behind the ⌃Tab cards, the Antigravity
 # CLI's title command (its terminals take their conversation's name), the hc-workers and hc-find
-# skills (for Claude Code, Codex and the Antigravity CLI), Claude Code's short command names (/ren, /u, /m, /st), the
+# skills (for Claude Code, Codex and the Antigravity CLI), hcme (the terminal's hc address), Claude Code's short command names (/ren, /u, /m, /st), the
 # status lines of Claude Code, Codex and the Antigravity CLI (and Codex's theme), Yours
 # (artifact-site) for all three, Claude Code's artifact-design skill in its Yours edition where
 # the private submodule
@@ -16,7 +16,7 @@
 # Herdr terminals fill their ⌃Tab cards too (codex there runs --no-daemon in them, and Codex is
 # asked to trust the hook; agy's terminals take their conversation's name). It also brings agy
 # itself where it's missing (its first start asks to sign in), the hc-workers and hc-find skills,
-# so an agent there can be a manager and find a session by its name, the short command names, the
+# so an agent there can be a manager and find a session by its name, hcme, the short command names, the
 # status lines of Claude Code, Codex and agy as here (and Codex's theme), the skills this Mac has (zhuconv/viberesearch's bootstrap and zenius's skill, or this Mac's copies
 # where the bootstrap can't run), and the shell layer for Herdr panes (herdr-shell/, through its
 # own install-server). Last, it checks the machine against this Mac. It needs python3 there, and
@@ -109,7 +109,8 @@ if [ "${1:-}" = "--remote" ]; then
   send .local/bin/agy-edit-guard agent-plugin/antigravity/edit-guard.py
   send .local/bin/artifact-site-mcp agent-plugin/shared/artifact-site-mcp
   send .local/bin/artifact-md agent-plugin/shared/artifact-md
-  hc exec --on "$m" -- chmod +x .local/bin/agent-note .local/bin/agy-edit-guard .local/bin/artifact-site-mcp .local/bin/artifact-md
+  send .local/bin/hcme agent-plugin/shared/hcme
+  hc exec --on "$m" -- chmod +x .local/bin/agent-note .local/bin/agy-edit-guard .local/bin/artifact-site-mcp .local/bin/artifact-md .local/bin/hcme
   hc exec --on "$m" -i -- python3 - <agent-plugin/claude/add-agent-note.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/codex/add-agent-note.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-agent-note.py
@@ -284,7 +285,7 @@ for item in "${ITEMS[@]}"; do
   mkdir -p "$(dirname "${dst%/}")"
   rsync -a --delete "${SKIP[@]}" "$src" "$dst"
 done
-chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/agy-edit-guard" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md"
+chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/agy-edit-guard" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md" "$HOME/.local/bin/hcme"
 
 # Skills are laid out as `npx skills` installs them: one copy in ~/.agents/skills (paths.sh puts it
 # there), which Codex and the Antigravity CLI read, and a link to it in ~/.claude/skills for Claude Code.

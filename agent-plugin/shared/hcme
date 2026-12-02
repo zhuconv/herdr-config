@@ -1,0 +1,12 @@
+#!/bin/sh
+# hcme: the hc address of the terminal it runs in, the same string on every machine: the
+# machine's hc name, a slash, HC_TERMINAL_ID (e.g. mba/t5c).
+# A command rather than a shell function, so it also works where no rc file is read: an agent's
+# `!` or its shell tool, `hc exec`, a server whose ~/.bashrc stops early in non-interactive
+# shells. install.sh puts it in ~/.local/bin, here and on every machine it sets up.
+if [ -z "$HC_TERMINAL_ID" ]; then
+  echo "hcme: not in an hc terminal" >&2
+  exit 1
+fi
+name=$(hc server status --json | jq -r .core.name) || exit 1
+echo "$name/$HC_TERMINAL_ID"
