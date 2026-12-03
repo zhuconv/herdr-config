@@ -21,7 +21,7 @@ hc's own manual is `hc --skill`. Where it differs from this skill, this skill wi
 
 - **The user → you:** text without a tag.
 - **You → a worker** (an address looks like `a5k/t3k`):
-  - steer: `hc send <address> "…"`, which arrives tagged with your address;
+  - steer: write the message to a file with a quoted heredoc (`cat > "$f" <<'EOF'` … `EOF`), then `hc send <address> "$(cat "$f")"`; it arrives tagged with your address. Never put the message itself inside double quotes: a backtick or `$(…)` in it runs on your machine, and a `"` in it cuts the message apart;
   - a prompt or dialog on its screen: `hc keys <address> <keys>`;
   - stop its turn: `hc interrupt <address>`;
   - its screen: `hc read <address>`, plus `--lines 40` for the history above it.

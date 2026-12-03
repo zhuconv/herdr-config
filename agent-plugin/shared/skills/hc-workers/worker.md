@@ -5,7 +5,17 @@ You are a worker: a manager agent started you through hc, and the user can step 
 ### Channels
 
 - A message tagged `<hc from=…>` comes from your manager. Text without a tag comes from the user, and the user's word wins.
-- Report to your manager with `hc send MANAGER "<report>"`. Run it as it is, not piped into `jq`, so its error shows. It can take 95 s to fail.
+- Report to your manager by writing the report to a file with a quoted heredoc, then sending the file's text:
+
+  ```sh
+  f=~/.cache/workers/report-$(date -u +%m%d-%H%M%S).txt; mkdir -p ~/.cache/workers
+  cat > "$f" <<'EOF'
+  <report>
+  EOF
+  hc send MANAGER "$(cat "$f")"
+  ```
+
+  Never put the report itself inside double quotes: a backtick or `$(…)` in it runs on your machine, and a `"` in it cuts the message apart. Run `hc send` as it is, not piped into `jq`, so its error shows. It can take 95 s to fail.
 - Write anything longer than a few lines to a file, and send its path.
 
 ### Routine
