@@ -166,6 +166,8 @@ function conversations() {
     return {
       // A background session reports no status: its labels say (model.js noteStatus).
       address, pane: p.pane, status: a?.status ?? p.status ?? noteStatus(term?.labels), focused: p.focused, program, order: i,
+      // When its state last changed, as its core says (Herdr 0.1.19's AgentInfo.since), or null.
+      since: a?.since ?? null,
       machine: filed.machine, runsOn: own.machine,
       space: shows ? null : at?.space.id ?? null,
       cwd: filed.cwd,
@@ -687,7 +689,8 @@ export default class Projects extends View {
   }
 
   conv(t, c, now) {
-    const since = this.changed[c.address]?.at;
+    // The core's time, right even for a change made while the Mac slept; else our own stamp (track).
+    const since = c.since ?? this.changed[c.address]?.at;
     // Idle, or an agent that reports no status: dimmed.
     const quiet = (c.status === "idle" || c.status == null) && !c.focused;
     const pic = programIcon(c.program, 14, t.foreground);

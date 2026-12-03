@@ -184,8 +184,11 @@ export default class Agents extends View {
     else localStorage.removeItem("pins");
   }
 
+  // When its state last changed: the core's time (Herdr 0.1.19's AgentInfo.since), right even
+  // for a change made while this window was closed or the Mac asleep; else this list's own stamp
+  // (track), for an agent whose core doesn't say (an older core's remote agents, a background one).
   since(a) {
-    return this.changed[a.address]?.at ?? 0;
+    return a.since ?? this.changed[a.address]?.at ?? 0;
   }
 
   // Looking at a done agent makes it idle; it stays with Done until you leave

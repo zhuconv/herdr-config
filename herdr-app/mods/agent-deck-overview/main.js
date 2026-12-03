@@ -282,7 +282,9 @@ export default class Overview extends View {
 
   card(t, a, tab, now, labels) {
     const own = customLabels(labels);
-    const since = a.status === "working" ? tab?.working_since : tab?.changed_at;
+    // The agent's own time (Herdr 0.1.19's AgentInfo.since), else its tab's, which only counts
+    // changes since the app started.
+    const since = a.since ?? (a.status === "working" ? tab?.working_since : tab?.changed_at);
     const color = stateColor(t, a.status);
     return v_flex()
       .id(`ov-${a.address}`)
