@@ -20,8 +20,8 @@
 # itself where it's missing (its first start asks to sign in), the hc-workers and hc-find skills,
 # so an agent there can be a manager and find a session by its name, hcme, the short command names, the
 # status lines of Claude Code, Codex and agy as here (and Codex's theme), the skills this Mac has (zhuconv/viberesearch's bootstrap and zenius's skill, or this Mac's copies
-# where the bootstrap can't run), Typort's agent (this Mac's typort, where there is none and Node
-# 18+ is), and the shell layer for Herdr panes (herdr-shell/, through its own install-server).
+# where the bootstrap can't run), Typort's agent (this Mac's typort, where it's missing or differs
+# and Node 18+ is), and the shell layer for Herdr panes (herdr-shell/, through its own install-server).
 # Last, it checks the machine against this Mac. It needs python3 there, and
 # zsh 5.8+ for the shell layer.
 #   ./install.sh --remote --all
@@ -141,17 +141,24 @@ if [ "${1:-}" = "--remote" ]; then
   trust_on "$m"
   # Typort's agent (`typort <file>` opens the file in Typort Desktop on this Mac, over the port
   # typort-link keeps open from here; ⌘-click on a file in Herdr runs it): this Mac's copy, where
-  # there is none and Node 18 or newer is. typort-link sends Typort Desktop's token itself.
+  # it's missing or differs from this Mac's, so a run also updates it, and Node 18 or newer is.
+  # A typort from elsewhere (npm, a checkout) is left alone. typort-link sends Typort Desktop's
+  # token itself.
   if [ -f "$HOME/.typort/bin/typort" ]; then
     said=$(hc exec --on "$m" -i -- sh -c '
       t=$HOME/.typort/bin/typort
-      if command -v typort >/dev/null 2>&1 || [ -x "$t" ]; then cat >/dev/null; echo "there already"; exit 0; fi
+      new=$(mktemp) || exit 1
+      trap "rm -f $new" EXIT
+      cat >"$new"
+      if [ -f "$t" ] && cmp -s "$new" "$t"; then echo "up to date"; exit 0; fi
+      if [ ! -e "$t" ] && command -v typort >/dev/null 2>&1; then echo "there already, not from here: left alone"; exit 0; fi
       node=$(command -v node 2>/dev/null)
       [ -n "$node" ] || for d in "$HOME"/.nvm/versions/node/*/bin /opt/homebrew/bin /usr/local/bin; do [ -x "$d/node" ] && node=$d/node; done
       v=$([ -n "$node" ] && "$node" --version 2>/dev/null | sed "s/^v//; s/[.].*//")
-      if [ -z "$v" ] || [ "$v" -lt 18 ]; then cat >/dev/null; echo "not installed: it needs Node 18 or newer there"; exit 0; fi
-      mkdir -p "$HOME/.typort/bin" "$HOME/.local/bin" && cat >"$t.new" && chmod +x "$t.new" && mv -f "$t.new" "$t" &&
-        ln -sfn "$t" "$HOME/.local/bin/typort" && echo installed' <"$HOME/.typort/bin/typort") || said="not installed (above)"
+      if [ -z "$v" ] || [ "$v" -lt 18 ]; then echo "not installed: it needs Node 18 or newer there"; exit 0; fi
+      if [ -e "$t" ]; then result=updated; else result=installed; fi
+      mkdir -p "$HOME/.typort/bin" "$HOME/.local/bin" && cat "$new" >"$t.new" && chmod +x "$t.new" && mv -f "$t.new" "$t" &&
+        ln -sfn "$t" "$HOME/.local/bin/typort" && echo "$result"' <"$HOME/.typort/bin/typort") || said="not installed (above)"
     echo "$m: typort: $said"
     case $said in "not installed (above)") problems="$problems, typort" ;; esac
   fi
