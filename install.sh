@@ -219,6 +219,22 @@ if [ "${1:-}" = "--remote" ]; then
       chmod 700 "$HOME/.config/artifact-site" "$HOME/.config/artifact-site/tokens" 2>/dev/null || true
       chmod 600 "$HOME/.config/artifact-site/config.json" "$HOME/.config/artifact-site/tokens/"* 2>/dev/null || true'
   fi
+  # Yours' own CLI, the artifact-site command the agents' rules publish with, at this Mac's version,
+  # where Node 24 with npm is there (agent-plugin/shared/install-artifact-site-cli.sh). Elsewhere
+  # agents publish through artifact-md and the MCP's Python relay, which need no Node.
+  if as_v=$(artifact-site --version 2>/dev/null) && [ -n "$as_v" ]; then
+    if out=$(hc exec --on "$m" --timeout 300 -- bash -lc "$(cat agent-plugin/shared/install-artifact-site-cli.sh)" bash "$as_v" 2>&1); then
+      if [ "$(printf '%s\n' "$out" | tail -1)" = none ]; then
+        echo "$m: no Node 24 with npm there, so no artifact-site command: agents publish through artifact-md and the MCP."
+      else
+        echo "$m: the artifact-site command, $as_v."
+      fi
+    else
+      printf '%s\n' "$out" | tail -5
+      echo "$m: installing the artifact-site command failed (above)."
+      problems="$problems, the artifact-site command"
+    fi
+  fi
   # The skills this Mac has: zhuconv/viberesearch's bootstrap and zenius's skill where Node 24 with
   # npm is there and threads aren't scarce (the bootstrap's git clones need some; a TACC login node
   # allows each user 100); this Mac's copies of the same skills elsewhere
