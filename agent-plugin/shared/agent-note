@@ -79,6 +79,7 @@ second, at the first message), names it with its JSON answer (hookSpecificOutput
 """
 import base64
 import glob
+import hashlib
 import json
 import os
 import re
@@ -113,6 +114,8 @@ def main():
         return agy_title(event)
     job, own = os.environ.get("CLAUDE_JOB_DIR"), os.environ.get("HC_TERMINAL_ID")
     name, start = event.get("hook_event_name"), time.time()
+    if own and not job and name in ("SessionStart", "UserPromptSubmit", "Stop"):
+        resume_here("claude", event.get("session_id"))
     if name == "PreCompact" or (name == "SessionStart" and event.get("source") == "compact"):
         path = event.get("transcript_path")
         if own and not job and not event.get("agent_id") and (event.get("trigger") == "manual" or between_turns(path, after=name == "SessionStart")):
@@ -187,6 +190,8 @@ def codex(event):
         return
     if nested():
         return
+    if name in ("SessionStart", "UserPromptSubmit", "Stop"):
+        resume_here("codex", sid)
     if name == "UserPromptSubmit":
         prompt = " ".join((event.get("prompt") or "").split())[:160]
         pairs = ("note.state=working", *([f"note.prompt={prompt}"] if prompt else []), "note.ask=")
@@ -338,6 +343,7 @@ def antigravity(event):
         return
     if not agy_own():
         return
+    resume_here("agy", cid)
     label(own, *pairs, *where({"session_id": cid, "cwd": event.get("cwd")}))
     if cid:
         arrived(own, cid)  # where it is is known: the title command needn't say it again
@@ -370,6 +376,7 @@ def agy_arrived(own, cid, state, up):
     process that ran the command."""
     if not agy_own(up):
         return
+    resume_here("agy", cid, up)
     pairs = ()
     if state.get("agent_state") == "idle":  # else a turn runs, and its hooks say it
         prompt, reply = agy_last(agy_transcript(cid, state.get("transcript_path")))
@@ -1188,14 +1195,16 @@ def between_turns(path, after=False):
     return False
 
 
-def claude_tty():
+def claude_tty(pid=None):
     """Claude's terminal, open for writing: the hook's own, else that of the first process up
-    the tree that has one. None when there's none."""
-    try:
-        return os.open("/dev/tty", os.O_WRONLY | os.O_NOCTTY)
-    except OSError:
-        pass
-    pid = os.getppid()
+    the tree that has one, from pid when given (a detached child has no terminal of its own).
+    None when there's none."""
+    if pid is None:
+        try:
+            return os.open("/dev/tty", os.O_WRONLY | os.O_NOCTTY)
+        except OSError:
+            pass
+        pid = os.getppid()
     for _ in range(4):
         out = subprocess.run(["ps", "-o", "ppid=,tty=", "-p", str(pid)], capture_output=True, text=True, timeout=3).stdout.split()
         if len(out) < 2:
@@ -1216,6 +1225,156 @@ def status(fields):
         return False
     try:
         os.write(tty, b"\x1b]7501;" + fields.encode() + b"\x07")
+    finally:
+        os.close(tty)
+    return True
+
+
+# How each agent opens a session again, for resume_here: the real program, by name, as the core
+# starts it (Codex without the shell's codex function, which adds --no-daemon in hc terminals),
+# with the flags it was started with that its session should keep (KEEP: its mode, model, …).
+RESUME = {
+    "claude": lambda sid, keep: ["claude", *keep, "--resume", sid],
+    "codex": lambda sid, keep: ["codex", "resume", "--no-daemon", *keep, sid],
+    "agy": lambda sid, keep: ["agy", *keep, "--conversation", sid],
+}
+
+# The flags RESUME carries over from the agent's own command line, as they were given (True: it
+# takes a value): an hc worker's `agy --mode auto`, a Claude's --permission-mode or --plugin-dir, a
+# Codex's sandbox and approvals. The rest (its first prompt, --resume, -n) the session has already.
+KEEP = {
+    "claude": {"--permission-mode": True, "--dangerously-skip-permissions": False, "--model": True,
+               "--plugin-dir": True, "--settings": True},
+    "codex": {"-c": True, "--config": True, "--enable": True, "--disable": True, "-m": True, "--model": True,
+              "-p": True, "--profile": True, "-s": True, "--sandbox": True, "-a": True, "--ask-for-approval": True,
+              "--add-dir": True, "--approve-for-me": False, "--dangerously-bypass-approvals-and-sandbox": False,
+              "--dangerously-bypass-hook-trust": False},
+    "agy": {"--mode": True, "--model": True, "--effort": True, "--agent": True, "--add-dir": True,
+            "--dangerously-skip-permissions": False},
+}
+
+
+def kept_flags(agent, argv):
+    """KEEP's flags in argv (an exact command line), each with its value, in their order. One with
+    a control character in it (the core refuses the whole record then) is left out."""
+    keep, out, i = KEEP[agent], [], 1
+    while i < len(argv):
+        word = argv[i]
+        if word == "--":
+            break
+        takes = keep.get(word.split("=", 1)[0])
+        group = None
+        if takes and "=" not in word:
+            group = argv[i:i + 2] if i + 1 < len(argv) else None
+            i += 2
+        else:
+            group = [word] if takes is not None else None
+            i += 1
+        if group and not any(ord(c) < 32 or ord(c) == 127 for w in group for c in w):
+            out += group
+    return out
+
+
+def proc_argv(pid):
+    """A process's exact command line, its words as given (a prompt with spaces is one), or None:
+    /proc on Linux, the kernel's KERN_PROCARGS2 on macOS. ps joins them with spaces."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            raw = f.read()
+        return [w.decode(errors="replace") for w in (raw[:-1] if raw.endswith(b"\0") else raw).split(b"\0")] if raw else None
+    except OSError:
+        pass
+    if sys.platform != "darwin":
+        return None
+    import ctypes
+    import ctypes.util
+    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    mib = (ctypes.c_int * 3)(1, 49, int(pid))  # CTL_KERN, KERN_PROCARGS2
+    size = ctypes.c_size_t(0)
+    if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
+        return None
+    buf = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+        return None
+    data = buf.raw[:size.value]
+    argc = int.from_bytes(data[:4], sys.byteorder)
+    rest = data[4:]
+    rest = rest[rest.find(b"\0"):].lstrip(b"\0")  # past the program's path and its padding
+    words = rest.split(b"\0")[:argc]
+    return [w.decode(errors="replace") for w in words] if argc and len(words) == argc else None
+
+
+def resume_here(agent, sid, up=None):
+    """Tells herdr-core how to bring this session back if its terminal is lost to a reboot, a crash
+    or a core stop: RESUME's command, started again in the folder the agent runs in, inside the
+    terminal's login shell, which takes over when it exits (see resume_report). At a session's
+    start, a prompt and a reply's end, so the core holds the session the agent has now (a /clear or
+    /resume switches it). Only for its terminal's own interactive agent on this host: not a
+    one-off (claude -p, codex exec), not a background session (Claude's daemon), and not on a
+    compute node (via(): the terminal's hc runs on the login node, where an agent must not start).
+    up: where to start looking for the agent, for a detached child (agy_arrived). Never fails the
+    hook."""
+    try:
+        if not sid or not os.environ.get("OSC7577_TOKEN") or os.environ.get("CLAUDE_JOB_DIR") or via():
+            return False
+        if agent == "claude" and os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli").startswith("sdk"):
+            return False  # -p and the Agent SDK
+        found = agent_process(agent, up)
+        if not found:
+            return False
+        pid, words = found
+        exact = proc_argv(pid)
+        if agent == "codex" and (any(w in ("exec", "e") for w in exact[1:]) if exact else next((w for w in words[1:] if not w.startswith("-")), "") in ("exec", "e")):
+            return False
+        argv = RESUME[agent](sid, kept_flags(agent, exact) if exact else [])
+        if len(argv) > 64 or sum(len(w) for w in argv) > 4000:
+            argv = RESUME[agent](sid, [])
+        return resume_report(argv, pid, up)
+    except Exception:
+        return False
+
+
+def agent_process(agent, pid=None):
+    """The agent's own process, up the tree from this hook (Claude runs hooks through a shell):
+    (pid, the words of its command line), or None. Claude's npm install runs as node, and Codex's
+    as a binary named after its platform (codex-aarch64-…). From pid when given."""
+    pid = pid or os.getppid()
+    for _ in range(6):
+        if pid <= 1:
+            return None
+        out = subprocess.run(["ps", "-o", "ppid=,args=", "-p", str(pid)], capture_output=True, text=True, timeout=3).stdout.strip()
+        ppid, _, args = out.partition(" ")
+        words = args.split()
+        if not words:
+            return None
+        prog = os.path.basename(words[0])
+        if (prog == "claude" or "@anthropic-ai/claude-code" in args) if agent == "claude" else (prog.startswith("codex") if agent == "codex" else prog == agent):
+            return pid, words
+        try:
+            pid = int(ppid)
+        except ValueError:
+            return None
+    return None
+
+
+def resume_report(argv, owner, up=None):
+    """An OSC 7577 record (herdr-core 0.1.23's resume): if the terminal is lost while owner (a
+    process in it) runs, the core starts argv again in owner's folder, inside the terminal's shell
+    (`zsh -lic`), and the shell takes over when argv exits. The core drops the record a moment after
+    owner exits normally (a session closed on purpose stays closed) and takes the latest one.
+    Signed with the terminal's $OSC7577_TOKEN (a hash of the record and the token, with the time
+    within a minute), which only terminals of that core on have; without it nothing is written.
+    Written to the agent's terminal, as status() writes Claude's records (up: see claude_tty)."""
+    token = os.environ.get("OSC7577_TOKEN")
+    if not token or not owner or not argv:
+        return False
+    body = f"pid={owner}:time={int(time.time())}:argv=" + ",".join(base64.b64encode(a.encode()).decode() for a in argv)
+    mac = hashlib.sha256(f"{body}:{token}".encode()).hexdigest()
+    tty = claude_tty(up)
+    if tty is None:
+        return False
+    try:
+        os.write(tty, b"\x1b]7577;" + f"{body}:mac={mac}".encode() + b"\x07")
     finally:
         os.close(tty)
     return True
