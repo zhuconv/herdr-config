@@ -14,15 +14,54 @@
 // machine's, which Herdr can't open), and so do other URLs. Every click is noted in
 // ~/.local/state/typort-link/clicks.log (typort-link status shows the last ones).
 
-import { exec, notify, panes, terminals } from "herdr";
+import { exec, notify, panes, terminals, terminalRows } from "herdr";
 import { OPEN, RUN, brokenPaths, pathOf, placeOf } from "./open.js";
 
 // hc on this Mac, with the arguments given.
 const HC = 'h=$(command -v hc 2>/dev/null) || h=$HOME/.local/bin/hc; exec "$h" "$@"';
 
-// What the clicked terminal shows (`hc read`, with as much history as its pane is scrolled up)
-// and its width: { text, cols }, or null if hc can't say.
-async function shownText(source) {
+// What the clicked terminal shows and its width: { text, cols }, a line per row with the rows
+// the terminal wrapped itself joined (as `hc read` gives them), or null. From its pane's view
+// when it can (viewText), else from hc (hcText).
+function shownText(source) {
+  return viewText(source) ?? hcText(source);
+}
+
+// The pane's view, read at once and without a process (terminalRows, Herdr 0.1.19): the rows it
+// shows, and a few below for a broken path's last lines. On the alternate screen (Claude Code and
+// other full-screen programs: no scroll position) a view keeps no history, so its rows are the
+// screen. null without a pane or a view.
+function viewText(source) {
+  try {
+    const pane = source.pane ? panes().find((p) => p.pane === source.pane) : null;
+    const head = pane ? terminalRows(source.terminal, 0, 0) : null;
+    if (!head) return null;
+    const s = pane.scroll;
+    const from = s ? s.offset : Math.max(0, head.total - 300);
+    const to = s ? Math.min(head.total, s.offset + s.len + 8) : head.total;
+    const lines = [];
+    let line = "", cols = 0;
+    for (let at = from; at < to; at += 128) {
+      const got = terminalRows(source.terminal, at, Math.min(128, to - at));
+      if (!got) return null;
+      for (const row of got.rows) {
+        cols = Math.max(cols, row.cells.reduce((n, c) => n + (c.wide ? 2 : 1), 0));
+        line += row.cells.map((c) => c.text || " ").join("");
+        if (!row.wrapped) {
+          lines.push(line);
+          line = "";
+        }
+      }
+    }
+    if (line) lines.push(line);
+    return cols > 0 ? { text: lines.join("\n"), cols } : null;
+  } catch {
+    return null;
+  }
+}
+
+// From hc: `hc read`, with as much history as its pane is scrolled up, and `hc get` for the width.
+async function hcText(source) {
   try {
     const up = panes().find((p) => p.pane === source.pane)?.scroll?.from_bottom || 0;
     const hc = (...args) => exec("/bin/sh", ["-c", HC, "hc", ...args], { timeout: 5000 });
