@@ -37,4 +37,33 @@ if [[ -z $addr ]]; then
   print -u2 "hcs-open: ${msg:-$out}"
   exit 1
 fi
-exec hc attach "$addr"
+# Attached here until that terminal finishes or you detach. A restart of this Mac's core (an
+# update) also ends `hc attach`, while the shell there keeps running ("[lost the core; …]"): then
+# wait for the core to reach that machine again and attach once more, so the pane stays on the same
+# shell (a new hcs would start a second one).
+# Each `hc attach` runs as the terminal's foreground process group, as it did when this script
+# exec'd it: hc reports a terminal's foreground group leader, and the mods find an hcs pane by that
+# `hc attach <address>`. A script's zsh has no job control (setopt monitor leaves the child
+# stopped in the background), so perl hands the terminal over and takes it back.
+infront() {
+  /usr/bin/perl -MPOSIX -e '$SIG{TTOU} = "IGNORE";
+    if (open(my $t, "+<", "/dev/tty")) { setpgid(0, 0); tcsetpgrp(fileno($t), getpgrp()) }
+    exec { $ARGV[0] } @ARGV or die "hcs-open: $ARGV[0]: $!\n"' "$@"
+  local rc=$?
+  /usr/bin/perl -MPOSIX -e '$SIG{TTOU} = "IGNORE";
+    open(my $t, "+<", "/dev/tty") and tcsetpgrp(fileno($t), getpgrp())'
+  return rc
+}
+err=${TMPDIR:-/tmp}/hcs-open.$$.err
+trap 'rm -f "$err"' EXIT
+while :; do
+  infront hc attach "$addr" 2>"$err"
+  msg=$(<"$err")
+  [[ -n $msg ]] && print -u2 -r -- "$msg"
+  [[ $msg == '[lost the core; '* ]] || break
+  for i in {1..120}; do
+    [[ $(hc machine ls --json 2>/dev/null | jq -r --arg m "$m" '.machines[] | select(.name == $m) | .state') == connected ]] && break
+    sleep 0.5
+  done
+  print -u2 "hcs-open: this Mac's core restarted; attaching to $addr again"
+done
