@@ -61,9 +61,14 @@ while :; do
   msg=$(<"$err")
   [[ -n $msg ]] && print -u2 -r -- "$msg"
   [[ $msg == '[lost the core; '* ]] || break
+  up=
   for i in {1..120}; do
-    [[ $(hc machine ls --json 2>/dev/null | jq -r --arg m "$m" '.machines[] | select(.name == $m) | .state') == connected ]] && break
+    [[ $(hc machine ls --json 2>/dev/null | jq -r --arg m "$m" '.machines[] | select(.name == $m) | .state') == connected ]] && { up=1; break }
     sleep 0.5
   done
+  if [[ -z $up ]]; then
+    print -u2 "hcs-open: $m isn't connected again yet; $addr keeps running there. Attach to it later with: hc attach $addr"
+    exit 1
+  fi
   print -u2 "hcs-open: this Mac's core restarted; attaching to $addr again"
 done
