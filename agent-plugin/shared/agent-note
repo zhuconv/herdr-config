@@ -17,6 +17,9 @@ Claude writes that call to its transcript only once it has run, at times (Claude
 a two-question ask reached the file after it was answered), so the transcript can't tell. A
 prompt, a reply's end or a new session takes it down; a client keeps it only while the session
 says it is blocked, and only if it is newer than the last time it stopped waiting.
+PermissionRequest runs as `agent-note ask`, which Claude waits for: for AskUserQuestion it then
+waits for the phone's answers and hands them to Claude, while the menu stays on the screen for
+you (see ask()).
 Each also says where the conversation is, for Herdr's Fork button (mods/my-pane/fork.js), which
 starts a copy of it: note.session (its id), note.cwd (its folder) and note.host, the host Claude
 runs on when that isn't the terminal's own (a compute node, see below; dropped otherwise). Fork
@@ -85,6 +88,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -106,6 +110,8 @@ def main():
     event = json.load(sys.stdin)
     if mode == ["claude-name"]:
         return claude_name(event)
+    if mode == ["ask"]:
+        return ask(event)
     if mode == ["codex"]:
         return codex(event)
     if mode == ["antigravity"]:
@@ -237,17 +243,20 @@ def forget_ask(sid):
         return False
 
 
-def asked(event):
+def asked(event, hold=None):
     """note.ask: {"t": when (UTC), "tool": the tool (Bash, apply_patch, mcp__server__tool,
     AskUserQuestion), "input": what it was given}, as one line of JSON, long values cut short.
     Claude's questions keep their options: past the length, the options' descriptions are cut
-    short, then left out."""
+    short, then left out. hold: the id `agent-note ask` waits on for the phone's answers (see
+    ask() below)."""
     inp = event.get("tool_input")
     if isinstance(inp, dict):
         inp = {k: v[:3000] if isinstance(v, str) else v for k, v in list(inp.items())[:20]}
     else:
         inp = {"command": str(inp)[:3000]} if inp else {}
     note = {"t": now(), "tool": str(event.get("tool_name") or ""), "input": inp}
+    if hold:
+        note["hold"] = hold
     s = json.dumps(note, ensure_ascii=False, separators=(",", ":"))
     for cut in (160, 0):
         if len(s) <= 8000 or not isinstance(inp.get("questions"), list):
@@ -256,6 +265,98 @@ def asked(event):
                                for o in (q.get("options") or [])]) if isinstance(q, dict) else q for q in inp["questions"]]
         s = json.dumps({**note, "input": {**inp, "questions": qs}}, ensure_ascii=False, separators=(",", ":"))
     return s if len(s) <= 8000 else json.dumps({**note, "input": {}}, separators=(",", ":"))
+
+
+# `agent-note ask`: Claude's questions answered from the phone, without its screen.
+ANSWERS = os.path.expanduser("~/.local/state/agent-note/answers")
+HOLD_SECONDS = 12 * 3600 - 120  # under the hook's timeout in ~/.claude/settings.json (43200 s)
+
+
+def ask(event):
+    """PermissionRequest, which Claude waits for (`agent-note ask`, not async): note.ask, as plain
+    agent-note sets it; and for AskUserQuestion, a wait for the phone's answers.
+
+    Claude shows its question menu while this hook runs and takes whichever comes first: your
+    answer in the menu, or this hook's (Claude Code 2.1.337 in a private terminal, 2026-12-04).
+    So the hook may wait as long as it likes, and you still answer at the Mac as before. The
+    phone's hub (herdr-mobile, hub/main.js `answer`) writes the answers to
+    ~/.local/state/agent-note/answers/<hold>.json on the machine the hook runs on, where <hold>
+    is the id in note.ask. The hook hands them to Claude as the menu's answers
+    (updatedInput.answers: {question: the option's label, several joined by ", ", or your own
+    words}), and the menu goes away with nothing read or typed on its screen. Pressing keys
+    (hub/answer.js) needs the question on the screen, which a menu taller than its terminal hides.
+
+    Claude doesn't stop the hook when you answer in the menu or press Esc, and ignores what it
+    says after that. So the hook ends by itself once it isn't needed: when its terminal stops
+    saying blocked (read from hc every 2 s, where hc runs on this machine), when the hub writes
+    {"v": "release"} (it does on that change, for a Claude behind ssh, whose hook doesn't read
+    hc), when Claude is gone, and after HOLD_SECONDS."""
+    job, own = os.environ.get("CLAUDE_JOB_DIR"), os.environ.get("HC_TERMINAL_ID")
+    terms = [own] if own and not job else attached(event.get("session_id"))
+    if not terms:
+        return
+    inp = event.get("tool_input")
+    # Not a background session's: it reports no status, so neither this hook nor the hub could tell
+    # when its menu was answered, and the phone answers only a session that says it's blocked.
+    held = not job and event.get("tool_name") == "AskUserQuestion" and isinstance(inp, dict) and isinstance(inp.get("questions"), list)
+    hold = os.urandom(8).hex() if held else None
+    for term in terms:
+        label(term, f"note.ask={asked(event, hold)}")
+    if not hold:
+        return
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    answers = wait_answers(hold, None if via() else own)
+    if answers:
+        decision = {"behavior": "allow", "updatedInput": {**inp, "answers": answers}}
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}, ensure_ascii=False), flush=True)
+
+
+def wait_answers(hold, term, limit=HOLD_SECONDS):
+    """The answers the hub writes for this hold, {question: answer}; None once the menu was
+    answered elsewhere, Claude went away, or time ran out. term: the terminal to watch in hc, or
+    None. Its status counts once it has said blocked: a background session reports none, and one
+    answered within the first moments may never be seen blocked (the hub's release ends that)."""
+    path = os.path.join(ANSWERS, hold + ".json")
+    tidy_answers()
+    start = time.time()
+    seen, look = False, start + 0.5
+    while time.time() - start < limit:
+        if os.getppid() == 1:
+            return None
+        try:
+            with open(path) as f:
+                verdict = json.load(f)
+        except (OSError, ValueError):
+            verdict = None
+        if isinstance(verdict, dict):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            got = verdict.get("answers")
+            if verdict.get("v") == "answer" and isinstance(got, dict) and got:
+                return {str(k): str(v) for k, v in got.items()}
+            return None
+        if term and time.time() >= look and (seen or time.time() - start < 30):
+            look = time.time() + 2
+            state = ((terminal(term) or {}).get("status") or {}).get("state")
+            if state == "blocked":
+                seen = True
+            elif seen and state:
+                return None
+        time.sleep(0.5 if time.time() - start < 120 else 1.0)
+    return None
+
+
+def tidy_answers():
+    """Drops answers no hook took (it had ended), a day on."""
+    try:
+        for name in os.listdir(ANSWERS):
+            p = os.path.join(ANSWERS, name)
+            if time.time() - os.path.getmtime(p) > 86400:
+                os.remove(p)
+    except OSError:
+        pass
 
 
 def nested():
