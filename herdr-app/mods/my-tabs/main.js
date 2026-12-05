@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings,
-  terminals, focused, machines, hc, exec, notify, nextCommand, agents, setShared, home,
+  terminals, focused, machines, hc, exec, notify, nextCommand, agents, setShared, home, appHome,
   watchFolder, readTextFile, writeTextFile, checking, playSound, props, closeOverlay, updates } from "herdr";
 import { readdir } from "fs/promises";
 import { Reopener, paneSnap, exitRecord } from "./reopen.js";
@@ -13,6 +13,7 @@ import { paneBox, rings, strips } from "./glow.js";
 import { Jobs, attachedTo, fromRecord, fromNote, matches } from "./jobs.js";
 import { Recent } from "./recent.js";
 import { openPeek } from "./peek.js";
+import { paste, pasteImage, borrower } from "./paste.js";
 import { tabsOf, agentKeys, withBackground, tabProject, tabGroups, nthTab, replacement, dropZone, withDirColors, place, withGroup, shortPath, ownerOf, starters, attachedOf, hcsOpen, seenMirror, LOCAL_KEY, inBg, toastRings } from "./projects.js";
 import { mergeLayout, swapOrder, localId } from "./layoutdoc.js";
 import { CHECK_EVERY, HOLD, HeldNotice, readyKey, installedKey, about, notice } from "./updatecheck.js";
@@ -173,6 +174,12 @@ export default class Tabs extends View {
           else if (c.startsWith("keep ")) await this.keepWorker(cx, c.slice(5).trim());
           else if (c.startsWith("sendback ")) await this.sendBack(cx, c.slice(9).trim());
           else if (c.startsWith("peek ")) openPeek(c.slice(5).trim());
+          // "paste" / "paste-image": ⌘V and ⌃V in a terminal (keys.json). In an hcs pane, this
+          // Mac's clipboard image goes to the machine the pane shows and its path is pasted, as in
+          // a pane opened there; anywhere else they are Herdr's terminal.paste and
+          // terminal.paste_image (paste.js). A task of its own, so a slow send holds up none of
+          // the keys after it.
+          else if (c === "paste" || c === "paste-image") cx.spawn(async (cx) => this.pasteKey(cx, c));
           // "kill <terminal>": the worker menu's Kill (mods/my-menu) and the peek's (mods/my-peek).
           // "kill-confirmed" / "kill-end": the close dialog's Kill worker / Kill all.
           else if (c.startsWith("kill ")) this.kill(c.slice(5).trim());
@@ -842,6 +849,19 @@ export default class Tabs extends View {
     const index = step > 0 ? (list[0] === current ? 1 : 0) : list.length - 1;
     setShared(SWITCH, { list, index, from: focused()?.pane ?? null, at: Date.now(), alive: false });
     openOverlay({ mod: "agent-switcher", kind: "window", frame: "none", props: { preview } });
+  }
+
+  // ⌘V ("paste") and ⌃V ("paste-image"), paste.js: one at a time where they use the clipboard
+  // (this.borrow).
+  async pasteKey(cx, which) {
+    if (!this.borrow) this.borrow = borrower();
+    const sleep = (ms) => new Promise((done) => cx.timer.after(ms, () => done()));
+    const deps = { focused, terminals, run, hc, exec, notify, appHome, sleep, borrow: this.borrow };
+    try {
+      await (which === "paste" ? paste(deps) : pasteImage(deps));
+    } catch (err) {
+      console.log("my-tabs", which, String(err?.stack ?? err));
+    }
   }
 
   // Background sessions count too: their ending's place among Herdr's (withJob).

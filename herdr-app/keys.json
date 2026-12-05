@@ -94,8 +94,8 @@
   "terminal": {
     "cmd-f": "terminal.search",
     "cmd-c": "terminal.copy",
-    "cmd-v": "terminal.paste",
-    "ctrl-v": "terminal.paste_image",
+    "cmd-v": "my-tabs.paste",
+    "ctrl-v": "my-tabs.paste-image",
     "alt-left": "send:\u001bb",
     "alt-right": "send:\u001bf",
     "alt-backspace": "send:\u0017",
