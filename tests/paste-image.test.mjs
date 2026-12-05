@@ -1,17 +1,19 @@
-// ⌘V and ⌃V in an hcs pane (my-tabs paste.js): this Mac's clipboard image goes to the machine the
-// pane shows (hc put) and its path is pasted through the clipboard, which comes back after; any
-// other pane keeps Herdr's terminal.paste and terminal.paste_image. pasteboard.jxa runs for real
-// on a pasteboard of its own (HERDR_PASTEBOARD), never the clipboard.
+// ⌘V and ⌃V in an hcs pane (my-tabs paste.js): what they paste from this Mac (copied files, or the
+// clipboard's image) goes to the machine the pane shows (hc put) and the paths there are pasted
+// through the clipboard, which comes back after; any other pane keeps Herdr's terminal.paste and
+// terminal.paste_image. pasteboard.jxa runs for real on a pasteboard of its own (HERDR_PASTEBOARD),
+// never the clipboard.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { resolve, dirname } from 'node:path';
+import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync, mkdtempSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs';
 
 const root = process.env.HERDR_TEST_ROOT ?? resolve(import.meta.dirname, '..');
 const mod = `${root}/herdr-app/mods/my-tabs`;
-const { pasteTarget, paste, pasteImage, borrower } = await import(pathToFileURL(`${mod}/paste.js`));
+const { pasteTarget, paste, pasteImage, borrower, quoted } = await import(pathToFileURL(`${mod}/paste.js`));
 
 // Herdr's terminals(): the Mac's t5 runs `hc attach gpu1/t44` (an hcs pane), t6 is a shell here,
 // t7 attaches t6 (a terminal on this Mac), gpu1/t9 is a pane opened on gpu1.
@@ -23,7 +25,7 @@ const all = () => [
   { address: 'gpu1/t9', state: 'live', foreground: { argv: ['claude'] } },
 ];
 
-test('an image goes to the terminal an hcs pane shows on another machine, and only there', () => {
+test('a paste goes to the terminal an hcs pane shows on another machine, and only there', () => {
   assert.equal(pasteTarget('t5', all()), 'gpu1/t44');
   assert.equal(pasteTarget('t6', all()), null);
   assert.equal(pasteTarget('t7', all()), null);
@@ -37,12 +39,14 @@ test('an image goes to the terminal an hcs pane shows on another machine, and on
 
 const DIR = '/var/T/herdr-paste-0A1B2C3D-4E5F';
 const FILE = `${DIR}/clipboard.png`;
-const LANDED = '/home/me/.local/state/herdr-core/default/files/t44/clipboard.png';
+const T44 = '/home/me/.local/state/herdr-core/default/files/t44';
+const LANDED = `${T44}/clipboard.png`;
+const IMAGE = { dir: DIR, files: [FILE], folders: [] };
 
 // The deps paste and pasteImage take, recording what they do. focus: what focused() returns, call
-// after call (the last one repeats); image: what pasteboard.jxa image prints (a failure when an
-// Error); put: hc put's result.
-function fakes({ focus = [{ terminal: 't5', shown: null }], image = FILE, put } = {}) {
+// after call (the last one repeats); clip: what pasteboard.jxa pasted or image prints, as JSON (a
+// failure when an Error, nothing when ''); put: hc put's result, or a function of its args to it.
+function fakes({ focus = [{ terminal: 't5', shown: null }], clip = IMAGE, put } = {}) {
   const calls = [];
   let n = 0;
   put ??= { code: 0, stdout: JSON.stringify({ bytes: 3, path: LANDED }), stderr: '' };
@@ -51,15 +55,17 @@ function fakes({ focus = [{ terminal: 't5', shown: null }], image = FILE, put } 
     focused: () => focus[Math.min(n++, focus.length - 1)],
     terminals: all,
     run: (name, args) => { calls.push(args ? ['run', name, args] : ['run', name]); return null; },
-    hc: async (args) => { calls.push(['hc', ...args]); return put; },
+    hc: async (args) => { calls.push(['hc', ...args]); return typeof put === 'function' ? put(args) : put; },
     exec: async (cmd, args) => {
       if (cmd === '/bin/rm') { calls.push(['rm', ...args]); return ok(); }
       assert.equal(cmd, '/usr/bin/osascript');
       assert.equal(args[2], '/Users/me/.config/herdr-app/mods/my-tabs/pasteboard.jxa');
       const [what, ...rest] = args.slice(3);
       calls.push(['board', what, ...rest]);
-      if (what === 'image' && image instanceof Error) return { code: 1, stdout: '', stderr: image.message };
-      return ok({ image: `${image}\n`, swap: '42\n', restore: 'restored\n' }[what]);
+      if (what === 'swap') return ok('42\n');
+      if (what === 'restore') return ok('restored\n');
+      if (clip instanceof Error) return { code: 1, stdout: '', stderr: clip.message };
+      return ok(clip === '' ? '' : `${JSON.stringify(clip)}\n`);
     },
     notify: (note) => { calls.push(['notify', note.level, note.title]); return 'n1'; },
     appHome: () => '/Users/me/.config/herdr-app',
@@ -69,8 +75,8 @@ function fakes({ focus = [{ terminal: 't5', shown: null }], image = FILE, put } 
   return { deps, calls };
 }
 
-const SENT = (image) => [
-  image,
+const SENT = (read) => [
+  read,
   ['hc', 'put', 'gpu1/t44', FILE, '--json'],
   ['board', 'swap', DIR, LANDED],
   ['run', 'terminal.paste'],
@@ -88,7 +94,60 @@ test('⌃V in an hcs pane: the image goes there, its path is pasted, the clipboa
 test('⌘V in an hcs pane: an image alone goes the same way', async () => {
   const { deps, calls } = fakes();
   await paste(deps);
-  assert.deepEqual(calls, SENT(['board', 'image', 'alone']));
+  assert.deepEqual(calls, SENT(['board', 'pasted']));
+});
+
+// Files copied on this Mac, and where hc put puts them on gpu1 (a name made ASCII, as hc does; the
+// quote kept, to see one quoted).
+const COPIED = ['/Users/me/Desktop/a.png', '/Users/me/Desktop/截屏 2026 测试.png', '/Users/me/it\'s.txt'];
+const THERE = { [COPIED[0]]: `${T44}/a.png`, [COPIED[1]]: `${T44}/___2026___.png`, [COPIED[2]]: `${T44}/it's.txt` };
+const putting = (args) => ({ code: 0, stdout: JSON.stringify({ bytes: 3, path: THERE[args[2]] }), stderr: '' });
+
+test('⌘V in an hcs pane: copied files go there one by one, their paths pasted together', async () => {
+  const { deps, calls } = fakes({ clip: { dir: DIR, files: COPIED, folders: [] }, put: putting });
+  await paste(deps);
+  assert.deepEqual(calls, [
+    ['board', 'pasted'],
+    ...COPIED.map((file) => ['hc', 'put', 'gpu1/t44', file, '--json']),
+    ['board', 'swap', DIR, `${T44}/a.png ${T44}/___2026___.png '${T44}/it'\\''s.txt'`],
+    ['run', 'terminal.paste'],
+    ['sleep', 300],
+    ['board', 'restore', DIR, '42'],
+    ['rm', '-rf', DIR],
+  ]);
+});
+
+test('a path is quoted only where a shell needs it', () => {
+  assert.equal(quoted(`${T44}/clipboard-2.png`), `${T44}/clipboard-2.png`);
+  assert.equal(quoted('/Users/me/my shot.png'), '\'/Users/me/my shot.png\'');
+  assert.equal(quoted('/Users/me/截屏.png'), '\'/Users/me/截屏.png\'');
+  assert.equal(quoted('/Users/me/it\'s.txt'), '\'/Users/me/it\'\\\'\'s.txt\'');
+});
+
+test('a copied folder, or a name with control characters: refused as Herdr does, nothing sent', async () => {
+  let { deps, calls } = fakes({ clip: { dir: DIR, files: [COPIED[0]], folders: ['/Users/me/Desktop/shots'] } });
+  await paste(deps);
+  assert.deepEqual(calls, [['board', 'pasted'], ['notify', 'error', 'Folders can\'t go to gpu1'], ['rm', '-rf', DIR]]);
+  ({ deps, calls } = fakes({ clip: { dir: DIR, files: ['/Users/me/a\nb.png'], folders: [] } }));
+  await paste(deps);
+  assert.deepEqual(calls, [['board', 'pasted'], ['notify', 'error', 'Not pasted: a file name with control characters'], ['rm', '-rf', DIR]]);
+});
+
+test('one of several files can\'t be sent: an error note, nothing pasted', async () => {
+  const failing = (args) => (args[2] === COPIED[1] ? { code: 1, stdout: '', stderr: 'gpu1 is unreachable\n' } : putting(args));
+  const { deps, calls } = fakes({ clip: { dir: DIR, files: COPIED, folders: [] }, put: failing });
+  await paste(deps);
+  assert.deepEqual(calls.map((c) => c.slice(0, 3)), [
+    ['board', 'pasted'], ['hc', 'put', 'gpu1/t44'], ['hc', 'put', 'gpu1/t44'],
+    ['notify', 'error', 'Couldn\'t send 截屏 2026 测试.png to gpu1'], ['rm', '-rf', DIR],
+  ]);
+});
+
+test('only a folder pasteboard.jxa made is removed at the end', async () => {
+  const { deps, calls } = fakes({ clip: { dir: '/Users/me/Desktop', files: [COPIED[0]], folders: [] }, put: putting });
+  await paste(deps);
+  assert.ok(calls.some((c) => c[1] === 'terminal.paste'));
+  assert.deepEqual(calls.filter((c) => c[0] === 'rm'), []);
 });
 
 test('any other pane: Herdr\'s own paste, nothing read here', async () => {
@@ -106,19 +165,19 @@ test('any other pane: Herdr\'s own paste, nothing read here', async () => {
   assert.equal(calls[1][2], 'gpu1/t44');
 });
 
-test('an hcs pane with no image for it: ⌃V goes on to the program, ⌘V pastes', async () => {
-  let { deps, calls } = fakes({ image: '' });
+test('an hcs pane with nothing for it: ⌃V goes on to the program, ⌘V pastes', async () => {
+  let { deps, calls } = fakes({ clip: '' });
   await pasteImage(deps);
   assert.deepEqual(calls, [['board', 'image'], ['run', 'terminal.send_key', { keys: 'ctrl-v', terminal: 't5' }]]);
-  ({ deps, calls } = fakes({ image: '' }));
+  ({ deps, calls } = fakes({ clip: '' }));
   await paste(deps);
-  assert.deepEqual(calls, [['board', 'image', 'alone'], ['run', 'terminal.paste']]);
+  assert.deepEqual(calls, [['board', 'pasted'], ['run', 'terminal.paste']]);
 });
 
 test('the clipboard can\'t be read: a note, and ⌘V still pastes', async () => {
-  const { deps, calls } = fakes({ image: new Error('osascript: no') });
+  const { deps, calls } = fakes({ clip: new Error('osascript: no') });
   await paste(deps);
-  assert.deepEqual(calls, [['board', 'image', 'alone'], ['notify', 'error', 'Couldn\'t read the clipboard'], ['run', 'terminal.paste']]);
+  assert.deepEqual(calls, [['board', 'pasted'], ['notify', 'error', 'Couldn\'t read the clipboard'], ['run', 'terminal.paste']]);
 });
 
 test('focus moved on while the image went: nothing pasted, the clipboard untouched', async () => {
@@ -161,43 +220,84 @@ const png = `$.NSData.alloc.initWithBase64EncodedStringOptions(${JSON.stringify(
 
 test('pasteboard.jxa: the image as a PNG file, swapped out for a path and back', { skip: !mac && 'macOS only' }, (t) => {
   const made = [];
-  const image = (...args) => { const file = board('image', ...args); if (file) made.push(dirname(file)); return file; };
+  // What pasteboard.jxa pasted or image prints, parsed (null for nothing); its folder goes after.
+  const read = (what) => {
+    const out = board(what);
+    if (!out) return null;
+    const clip = JSON.parse(out);
+    made.push(clip.dir);
+    return clip;
+  };
   t.after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); jxa('pb.releaseGlobally; 1'); });
 
   jxa('pb.clearContents; pb.setStringForType("just text", "public.utf8-plain-text"); 1');
-  assert.equal(image(), '');
+  assert.equal(read('image'), null);
+  assert.equal(read('pasted'), null);
 
   // PNG as it is, in a folder of its own; alone too (a type of the app's own isn't text).
   jxa(`pb.clearContents; const it = $.NSPasteboardItem.alloc.init; it.setDataForType(${png}, "public.png");
     it.setStringForType("from the test", "com.example.note"); pb.writeObjects($([it])); 1`);
-  const file = image();
-  assert.match(file, /\/herdr-paste-[0-9A-F-]+\/clipboard\.png$/);
-  assert.deepEqual(readFileSync(file), Buffer.from(PNG, 'base64'));
-  assert.notEqual(image('alone'), '');
+  const clip = read('image');
+  assert.match(clip.dir, /\/herdr-paste-[0-9A-F-]+$/);
+  assert.deepEqual(clip.files, [`${clip.dir}/clipboard.png`]);
+  assert.deepEqual(clip.folders, []);
+  assert.deepEqual(readFileSync(clip.files[0]), Buffer.from(PNG, 'base64'));
+  assert.notEqual(read('pasted'), null);
 
   // Swapped for the path, marked transient; back as it was.
-  const dir = dirname(file);
-  const count = board('swap', dir, LANDED);
+  const count = board('swap', clip.dir, LANDED);
   assert.equal(jxa('ObjC.unwrap(pb.stringForType("public.utf8-plain-text"))'), LANDED);
   assert.match(jxa('ObjC.deepUnwrap(pb.types).join(" ")'), /org\.nspasteboard\.TransientType/);
-  assert.equal(board('restore', dir, count), 'restored');
+  assert.equal(board('restore', clip.dir, count), 'restored');
   assert.equal(jxa('ObjC.unwrap(pb.stringForType("com.example.note"))'), 'from the test');
   assert.equal(jxa('String(pb.dataForType("public.png").length)'), String(Buffer.from(PNG, 'base64').length));
 
   // Something copied in between stays.
-  const again = board('swap', dir, LANDED);
+  const again = board('swap', clip.dir, LANDED);
   jxa('pb.clearContents; pb.setStringForType("copied since", "public.utf8-plain-text"); 1');
-  assert.equal(board('restore', dir, again), 'moved');
+  assert.equal(board('restore', clip.dir, again), 'moved');
   assert.equal(jxa('ObjC.unwrap(pb.stringForType("public.utf8-plain-text"))'), 'copied since');
 
   // An image with text: ⌃V's, not ⌘V's.
   jxa(`pb.clearContents; const it = $.NSPasteboardItem.alloc.init; it.setDataForType(${png}, "public.png");
     it.setStringForType("a caption", "public.utf8-plain-text"); pb.writeObjects($([it])); 1`);
-  assert.equal(image('alone'), '');
-  assert.notEqual(image(), '');
+  assert.equal(read('pasted'), null);
+  assert.notEqual(read('image'), null);
 
   // TIFF alone (no PNG flavor): converted.
   jxa(`pb.clearContents; pb.setDataForType($.NSBitmapImageRep.imageRepWithData(${png}).TIFFRepresentation, "public.tiff"); 1`);
-  const tiff = image('alone');
+  const tiff = read('pasted').files[0];
   assert.equal(readFileSync(tiff).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+});
+
+test('pasteboard.jxa: copied files as Finder copies them, folders apart', { skip: !mac && 'macOS only' }, (t) => {
+  const here = mkdtempSync(`${tmpdir()}/herdr-paste-files-`);
+  const made = [];
+  t.after(() => {
+    rmSync(here, { recursive: true, force: true });
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+    jxa('pb.releaseGlobally; 1');
+  });
+  const names = ['a.png', '截屏 2026 测试.png', 'shots'];
+  const paths = names.map((name) => `${here}/${name}`);
+  writeFileSync(paths[0], Buffer.from(PNG, 'base64'));
+  writeFileSync(paths[1], 'a screenshot');
+  mkdirSync(paths[2]);
+  // Finder's way: an item per file with its URL (the first a file reference URL), and the names as
+  // text on the first.
+  jxa(`pb.clearContents; const items = ${JSON.stringify(paths)}.map((path, i) => {
+      const url = $.NSURL.fileURLWithPath(path), it = $.NSPasteboardItem.alloc.init;
+      it.setStringForType(ObjC.unwrap((i === 0 ? url.fileReferenceURL : url).absoluteString), "public.file-url");
+      if (i === 0) it.setStringForType(${JSON.stringify(names.join('\r'))}, "public.utf8-plain-text");
+      return it;
+    });
+    pb.writeObjects($(items)); 1`);
+  const out = board('pasted');
+  // ASCII only: the rest as \u escapes.
+  assert.match(out, /^[\x20-\x7e]+$/);
+  const clip = JSON.parse(out);
+  made.push(clip.dir);
+  assert.match(clip.dir, /\/herdr-paste-[0-9A-F-]+$/);
+  assert.deepEqual(clip.files.map((p) => realpathSync(p)), paths.slice(0, 2).map((p) => realpathSync(p)));
+  assert.deepEqual(clip.folders.map((p) => realpathSync(p)), [realpathSync(paths[2])]);
 });

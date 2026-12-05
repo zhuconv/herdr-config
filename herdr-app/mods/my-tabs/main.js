@@ -174,11 +174,11 @@ export default class Tabs extends View {
           else if (c.startsWith("keep ")) await this.keepWorker(cx, c.slice(5).trim());
           else if (c.startsWith("sendback ")) await this.sendBack(cx, c.slice(9).trim());
           else if (c.startsWith("peek ")) openPeek(c.slice(5).trim());
-          // "paste" / "paste-image": ⌘V and ⌃V in a terminal (keys.json). In an hcs pane, this
-          // Mac's clipboard image goes to the machine the pane shows and its path is pasted, as in
-          // a pane opened there; anywhere else they are Herdr's terminal.paste and
-          // terminal.paste_image (paste.js). A task of its own, so a slow send holds up none of
-          // the keys after it.
+          // "paste" / "paste-image": ⌘V and ⌃V in a terminal (keys.json). In an hcs pane, what
+          // they paste from this Mac (copied files, or an image) goes to the machine the pane shows
+          // and the paths there are pasted, as in a pane opened there; anywhere else they are
+          // Herdr's terminal.paste and terminal.paste_image (paste.js). A task of its own, so a slow
+          // send holds up none of the keys after it.
           else if (c === "paste" || c === "paste-image") cx.spawn(async (cx) => this.pasteKey(cx, c));
           // "kill <terminal>": the worker menu's Kill (mods/my-menu) and the peek's (mods/my-peek).
           // "kill-confirmed" / "kill-end": the close dialog's Kill worker / Kill all.

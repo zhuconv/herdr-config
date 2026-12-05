@@ -1,21 +1,28 @@
 // my-tabs: the clipboard, for ⌘V and ⌃V in an hcs pane (paste.js), as `osascript -l JavaScript
 // pasteboard.jxa <what> …` runs it:
-//   image [alone]          The clipboard's image as clipboard.png in a new folder of its own
-//                          (herdr-paste-<uuid> in $TMPDIR): PNG as it is, any other image NSImage
-//                          reads (TIFF, PDF, a copied image file) converted to PNG. Prints that
-//                          path, or nothing when the clipboard holds no image. alone: an image
-//                          with no text and no copied files only, Herdr's test for pasting it as
-//                          an image on ⌘V (terminal.paste).
+//   pasted                 What ⌘V (terminal.paste) pastes: copied files (Finder's, or a clipboard
+//                          manager's image) as {"dir", "files", "folders"}, their paths in the
+//                          clipboard's order and folders apart; else an image alone (no text with
+//                          it, Herdr's test), as image prints it; else nothing. dir is a new folder
+//                          of its own (herdr-paste-<uuid> in $TMPDIR) for swap to keep the clipboard
+//                          in.
+//   image                  What ⌃V (terminal.paste_image) pastes: the clipboard's image as
+//                          clipboard.png in a new folder of its own, {"dir", "files": [its path],
+//                          "folders": []}, or nothing when the clipboard holds no image. PNG as it
+//                          is; any other image NSImage reads (TIFF, PDF, a copied image file)
+//                          converted to PNG.
 //   swap <dir> <text>      Keeps everything the clipboard holds in <dir>, then puts <text> there
 //                          for one paste, marked transient so clipboard managers leave it out of
 //                          their history (nspasteboard.org). Prints the clipboard's change count.
 //   restore <dir> <count>  Puts back what swap kept, unless something was copied since then (the
 //                          change count moved on). Prints "restored", or "moved".
+// pasted and image print JSON with anything past ASCII as \u escapes, so a path such as macOS's
+// screenshot names (U+202F) comes through however the output is read.
 // HERDR_PASTEBOARD names a pasteboard to use instead of the clipboard (tests/paste-image.test.mjs).
 ObjC.import("AppKit");
 
 const PNG = "public.png", TEXT = "public.utf8-plain-text";
-// What makes a clipboard more than an image for ⌘V: text, or copied files.
+// What makes a clipboard more than an image for ⌘V: text, or copied files (read first, though).
 const NOT_ALONE = new Set([TEXT, "NSStringPboardType", "public.utf16-plain-text", "public.utf16-external-plain-text",
   "public.file-url", "NSFilenamesPboardType"]);
 // NSBitmapImageFileTypePNG, which the bridge doesn't name.
@@ -25,6 +32,8 @@ function board() {
   const name = $.NSProcessInfo.processInfo.environment.objectForKey("HERDR_PASTEBOARD");
   return name.isNil() ? $.NSPasteboard.generalPasteboard : $.NSPasteboard.pasteboardWithName(name);
 }
+
+const json = (value) => JSON.stringify(value).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 function writeText(path, text) {
   if (!$(text).writeToFileAtomicallyEncodingError(path, true, $.NSUTF8StringEncoding, null)) throw new Error(`can't write ${path}`);
@@ -36,8 +45,16 @@ function readText(path) {
   return ObjC.unwrap(text);
 }
 
-function image(pb, alone) {
-  if (alone && (ObjC.deepUnwrap(pb.types) ?? []).some((type) => NOT_ALONE.has(type))) return "";
+// A new folder of its own: herdr-paste-<uuid> in $TMPDIR.
+function newDir() {
+  const dir = `${ObjC.unwrap($.NSTemporaryDirectory())}herdr-paste-${ObjC.unwrap($.NSUUID.UUID.UUIDString)}`;
+  if (!$.NSFileManager.defaultManager.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir, false, $({}), null)) {
+    throw new Error(`can't make ${dir}`);
+  }
+  return dir;
+}
+
+function image(pb) {
   let png = pb.dataForType(PNG);
   if (png.isNil()) {
     const img = $.NSImage.alloc.initWithPasteboard(pb);
@@ -47,13 +64,36 @@ function image(pb, alone) {
     png = rep.representationUsingTypeProperties(PNG_FILE, $({}));
     if (png.isNil()) return "";
   }
-  const dir = `${ObjC.unwrap($.NSTemporaryDirectory())}herdr-paste-${ObjC.unwrap($.NSUUID.UUID.UUIDString)}`;
-  if (!$.NSFileManager.defaultManager.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir, false, $({}), null)) {
-    throw new Error(`can't make ${dir}`);
-  }
-  const path = `${dir}/clipboard.png`;
+  const dir = newDir(), path = `${dir}/clipboard.png`;
   if (!png.writeToFileAtomically(path, true)) throw new Error(`can't write ${path}`);
-  return path;
+  return json({ dir, files: [path], folders: [] });
+}
+
+// The copied files' paths, in the clipboard's order; Finder's file reference URLs resolved.
+function copied(pb) {
+  const urls = pb.readObjectsForClassesOptions($.NSArray.arrayWithObject($.NSURL),
+    $.NSDictionary.dictionaryWithObjectForKey(true, $.NSPasteboardURLReadingFileURLsOnlyKey));
+  const paths = [];
+  for (let i = 0; !urls.isNil() && i < urls.count; i++) {
+    const url = urls.objectAtIndex(i).filePathURL;
+    if (!url.isNil()) paths.push(ObjC.unwrap(url.path));
+  }
+  return paths;
+}
+
+function isFolder(path) {
+  const folder = Ref();
+  return $.NSFileManager.defaultManager.fileExistsAtPathIsDirectory(path, folder) && folder[0] === true;
+}
+
+function pasted(pb) {
+  const paths = copied(pb);
+  if (paths.length) {
+    const folders = paths.filter(isFolder);
+    return json({ dir: newDir(), files: paths.filter((path) => !folders.includes(path)), folders });
+  }
+  if ((ObjC.deepUnwrap(pb.types) ?? []).some((type) => NOT_ALONE.has(type))) return "";
+  return image(pb);
 }
 
 function swap(pb, dir, text) {
@@ -101,8 +141,9 @@ function restore(pb, dir, count) {
 function run(argv) {
   const [what, a, b] = argv;
   const pb = board();
-  if (what === "image" && (a === undefined || a === "alone")) return image(pb, a === "alone");
+  if (what === "pasted" && a === undefined) return pasted(pb);
+  if (what === "image" && a === undefined) return image(pb);
   if (what === "swap" && a && b !== undefined) return swap(pb, a, b);
   if (what === "restore" && a && b) return restore(pb, a, b);
-  throw new Error("usage: pasteboard.jxa image [alone] | swap <dir> <text> | restore <dir> <count>");
+  throw new Error("usage: pasteboard.jxa pasted | image | swap <dir> <text> | restore <dir> <count>");
 }
