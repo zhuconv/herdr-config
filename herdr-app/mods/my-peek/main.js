@@ -9,6 +9,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, panes, run, theme, props, closeOverlay, shared } from "herdr";
+import { parentOf } from "./projects.js";
 
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 // The icon from the app's program table: a one-color glyph or a picture.
@@ -62,7 +63,9 @@ export default class Peek extends View {
     const k = this.term();
     const st = this.status();
     const pic = icon(k?.program, 14, t.foreground);
-    const parent = k?.parent ? terminals().find((p) => p.address === k.parent) : null;
+    // Its starter (parentOf(): where its manager's conversation runs now, when hc's parent is gone).
+    const all = terminals(), from = k ? parentOf(all)(k) : null;
+    const parent = from ? all.find((p) => p.address === from) : null;
     const home = panes().some((p) => p.terminal === terminal);
     const glyph = st === "working" ? SPIN[0] : st === "idle" ? "○" : st ? "●" : "·";
     const out = svg("mods/my-menu/pop-out.svg").size(14).flex_none();

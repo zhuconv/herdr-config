@@ -11,7 +11,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, hc, settings } from "herdr";
-import { agentKeys, withBackground, sessionTitle, projectOf, starters, filedPane, attachedOf, LOCAL_KEY, BG, inBg } from "./projects.js";
+import { agentKeys, withBackground, sessionTitle, projectOf, starters, filedPane, attachedOf, LOCAL_KEY, BG, inBg, parentOf } from "./projects.js";
 import { PIN_ORDER, placeOf, byPlace, newPlaces } from "./pins.js";
 import { Sortable, MOTION, liftColors } from "./sortable.js";
 
@@ -238,9 +238,11 @@ export default class Agents extends View {
 
   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it. A shell hcs
   // opened from it (label hcs) is the other machine's side of its pane, not a sub-agent: what
-  // runs under that shell shows in its place.
+  // runs under that shell shows in its place. A worker whose manager now runs in another
+  // terminal shows under that one (parentOf()).
   tree(all, addr, lead = []) {
-    const kidsOf = (a) => all.filter((k) => k.parent === a && k.state === "live").flatMap((k) => (k.labels?.hcs ? kidsOf(k.address) : [k]));
+    const up = parentOf(all);
+    const kidsOf = (a) => all.filter((k) => up(k) === a && k.state === "live").flatMap((k) => (k.labels?.hcs ? kidsOf(k.address) : [k]));
     const kids = kidsOf(addr);
     return kids.flatMap((k, i) => {
       const last = i === kids.length - 1;

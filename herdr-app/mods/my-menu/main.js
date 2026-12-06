@@ -11,6 +11,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared } from "herdr";
+import { parentOf } from "./projects.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -23,11 +24,12 @@ const machineOf = (address) => (String(address ?? "").includes("/") ? String(add
 
 // A worker's starter, as Send back names it: the nearest of its ancestors with a pane (else its
 // parent), by its hc name, else its program's title, as the Agents list shows them. Null for a
-// terminal no other started.
+// terminal no other started. Its parent as parentOf() gives it: the terminal its manager's
+// conversation runs in now, when hc's parent is gone.
 function starterName(term, all) {
-  const by = new Map(all.map((t) => [t.address, t])), ps = panes(), seen = new Set();
+  const by = new Map(all.map((t) => [t.address, t])), ps = panes(), seen = new Set(), up = parentOf(all);
   let first = null;
-  for (let a = term?.parent; a && !seen.has(a); a = by.get(a)?.parent) {
+  for (let a = up(term); a && !seen.has(a); a = up(by.get(a))) {
     seen.add(a);
     const t = by.get(a), p = ps.find((x) => x.terminal === a);
     first = first ?? (t?.name || a);

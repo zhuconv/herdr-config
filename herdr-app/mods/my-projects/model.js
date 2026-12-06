@@ -406,13 +406,46 @@ export function asShown(p, terms) {
   return at?.term?.program ? { ...p, program: at.term.program } : p;
 }
 
-// A worker kept as a tab files with its starter: an agent's hc child (terminals()[].parent),
-// shown in a tab of its own, goes in the left panel and the bar where the terminal that started
-// it is (the nearest of its ancestors that has a pane), whatever folder or machine it runs in.
+// Who started a terminal, for every list that puts workers under their manager. hc names it as
+// the parent (terminals()[].parent): the terminal the manager ran in when it started the worker.
+// A manager resumed in another terminal (after a restart or a reboot) leaves that address
+// behind, and hc can't change a parent. So hc-workers labels each worker with its manager's
+// conversation (worker.manager_session), and once the parent is gone (or finished), the starter
+// is the terminal running that conversation now (agent-note's label note.session; one whose
+// agent still reports a status first). Returns t => the starter's address: the parent hc names,
+// unless that terminal is gone and another runs the manager's conversation. One per
+// terminals() snapshot, as a render passes one list around.
+const PARENTS = new WeakMap();
+export function parentOf(terminals) {
+  const list = terminals ?? [];
+  let up = PARENTS.get(list);
+  if (up) return up;
+  const here = new Set(), running = new Map();
+  for (const t of list) {
+    if (t.state === "finished") continue;
+    here.add(t.address);
+    const sid = t.labels?.["note.session"];
+    if (sid && (!running.has(sid) || (t.status && !running.get(sid).status))) running.set(sid, t);
+  }
+  up = (t) => {
+    if (!t) return null;
+    if (t.parent && here.has(t.parent)) return t.parent;
+    const m = running.get(t.labels?.["worker.manager_session"]);
+    return m && m.address !== t.address ? m.address : t.parent ?? null;
+  };
+  if (terminals) PARENTS.set(list, up);
+  return up;
+}
+
+// A worker kept as a tab files with its starter: an agent's hc child (parentOf()), shown in a
+// tab of its own, goes in the left panel and the bar where the terminal that started it is (the
+// nearest of its ancestors that has a pane), whatever folder or machine it runs in.
 // Each such terminal → that ancestor's pane (panes()). A worker none of whose ancestors has a
 // pane, or one in a pane beside its starter's, isn't here: it files by its own folder.
 export function starters(terminals, panes) {
-  const parent = new Map((terminals ?? []).map((t) => [t.address, t.parent ?? null]));
+  const by = new Map((terminals ?? []).map((t) => [t.address, t]));
+  const up = parentOf(terminals);
+  const parent = { get: (a) => up(by.get(a)) };
   const paneOf = new Map();
   for (const p of panes ?? []) if (p.terminal && !paneOf.has(p.terminal)) paneOf.set(p.terminal, p);
   const out = new Map();

@@ -10,14 +10,16 @@ import { v_flex, h_flex } from "gpui-base";
 import { run, closeOverlay, openOverlay, focused } from "herdr";
 import { openPeek } from "./peek.js";
 import { withHcsShells } from "./workers.js";
+import { parentOf } from "./projects.js";
 
 // Live terminals whose parent is one of `addrs`, leaving out those closing with them.
-// `parent` uses the same names as `address` (herdr.d.ts terminals()), as my-agents' tree() does.
+// `parent` uses the same names as `address` (herdr.d.ts terminals()), as my-agents' tree() does;
+// a worker whose manager now runs in another terminal counts as that one's (parentOf()).
 // A shell hcs opened from one of them closes with it (workers.js), so it isn't asked about;
 // what runs under that shell is.
 export function childrenOf(all, addrs) {
-  const closing = new Set(withHcsShells(all, addrs));
-  return all.filter((t) => t.state === "live" && closing.has(t.parent) && !closing.has(t.address));
+  const closing = new Set(withHcsShells(all, addrs)), up = parentOf(all);
+  return all.filter((t) => t.state === "live" && closing.has(up(t)) && !closing.has(t.address));
 }
 
 // Children started with --outlive-parent (a manager's workers) keep running with nobody to

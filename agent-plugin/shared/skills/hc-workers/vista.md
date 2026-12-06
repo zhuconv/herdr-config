@@ -2,12 +2,12 @@
 
 Agents run only on compute nodes there. The Vista section of the global CLAUDE.md has the rules and the user's idev command; ask the user before using another partition or time.
 
-In place of steps 2–3 of "Start a worker", with `me` set as in step 2:
+In place of steps 2–3 of "Start a worker", with `me` and `ms` set as in step 2:
 
 1. Get a compute node in a new terminal of yours:
 
    ```sh
-   hc run --bg --on <vista> --name <name> --outlive-parent --label worker.manager="$me" "idev -p gg -t 47:00:00 -E" | jq -r .address
+   hc run --bg --on <vista> --name <name> --outlive-parent --label worker.manager="$me" --label worker.manager_session="$ms" "idev -p gg -t 47:00:00 -E" | jq -r .address
    hc wait <address> --output "Job is now running on masternode"
    ```
 

@@ -28,7 +28,9 @@ hc's own manual is `hc --skill`. Where it differs from this skill, this skill wi
 - **A worker → you:** its reports, tagged `<hc from="a5k/t3k">…</hc>`, and hc's notes when it blocks, errors or exits, `<hc>a5k/t3k <name> …</hc>`. Both arrive as your next input.
 - **Your address**, the same string on every machine (e.g. `mba/t5c`):
   `me="$(hc server status --json | jq -r .core.name)/$HC_TERMINAL_ID"`
-- **Your workers:** `hc ls --label worker.manager="$me" --json | jq -r '.terminals[] | "\(.address) \(.name) \(.status)"'`
+- **Your conversation**, which stays yours when your session resumes in another terminal (a restart, a reboot) and your address changes:
+  `ms="$(hc get "$HC_TERMINAL_ID" --json | jq -r '.labels["note.session"] // empty')"`
+- **Your workers:** `hc ls --label worker.manager_session="$ms" --json | jq -r '.terminals[] | "\(.address) \(.name) \(.status)"'`
 
 ### Routine
 
@@ -39,6 +41,7 @@ hc's own manual is `hc --skill`. Where it differs from this skill, this skill wi
 
    ```sh
    me="$(hc server status --json | jq -r .core.name)/$HC_TERMINAL_ID"
+   ms="$(hc get "$HC_TERMINAL_ID" --json | jq -r '.labels["note.session"] // empty')"
    goal=$(cat <<'EOF'
    <goal, scope, what done looks like>
    EOF
@@ -47,7 +50,7 @@ hc's own manual is `hc --skill`. Where it differs from this skill, this skill wi
    task="$goal
 
    ${rules//MANAGER/$me}"
-   hc run --bg --on <machine> --cwd <folder> --name <name> --outlive-parent --label worker.manager="$me" \
+   hc run --bg --on <machine> --cwd <folder> --name <name> --outlive-parent --label worker.manager="$me" --label worker.manager_session="$ms" \
      -- claude --permission-mode auto -n <name> "$task" | jq -r .address
    # Codex: … -- codex --no-daemon "$task"   (its own session, so Herdr's hook knows its terminal)
    # agy:   … -- agy --mode auto -i "$task"  (agy takes a first prompt only after -i)
@@ -55,7 +58,7 @@ hc's own manual is `hc --skill`. Where it differs from this skill, this skill wi
 
    - It prints the worker's address.
    - `<name>` is short and unique (a-z 0-9 - _). The user finds the worker by it, under your row in Herdr's Agents list. `claude -n` makes it the session's name too, the one name Herdr's tabs and lists show; a `/rename` later changes it everywhere. Codex and agy have no such option; step 3 names an agy worker.
-   - `--outlive-parent` keeps the worker running after your session ends. The label lets you list your workers later.
+   - `--outlive-parent` keeps the worker running after your session ends. The labels let you list your workers later, and `worker.manager_session` keeps the worker under you in Herdr's Agents list and on the phone once your session resumes in another terminal (hc's parent stays your old one).
 3. `hc wait <address> --timeout 30`, then `hc read <address>`. Done when the screen shows the worker on the task. Answer a startup dialog, such as folder trust, with `hc keys`.
    An agy worker: then name it, `env -u HC_TERMINAL_ID hc send <address> "/rename <name>"`. agy takes it mid-turn. With `HC_TERMINAL_ID` set, hc would deliver the line as a message from you, not as a command.
 4. Tell the user the worker's name and address, then end your turn.
@@ -70,6 +73,7 @@ hc's own manual is `hc --skill`. Where it differs from this skill, this skill wi
 
 ### Caveats
 
+- When your session resumes in another terminal, your address changes, and your workers' reports to the old one fail with `not_found`. List your workers by your conversation and send each your new address.
 - Start every worker yourself, with `hc run` from your shell. That makes you its parent: you get its notes, it nests under you in the Agents list, and its machine may send to you. A session started any other way (`hcx`, `hcg`, Herdr's +, a tab the user opens) has none of these.
 - A bare `tN` names a terminal on the machine where hc runs, so workers always get your full `$me`.
 - Keep the goal in the quoted heredoc, so its quotes and `$` reach the worker unchanged.
