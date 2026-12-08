@@ -69,6 +69,14 @@ An artifact is a page published to Yours (`{base_url}`): one library shared by C
 """
 
 
+AGY_SANDBOX_NOTE = (
+    "- In agy, `artifact-site` and `artifact-md` need the network and their sign-in in "
+    "`~/.config/artifact-site`, which your terminal sandbox hides: run them outside it "
+    "(BypassSandbox) on the first try. They and the artifact-site MCP tools are on your allow "
+    "list; changing a work's access (`visibility`, `share`, `revoke-share`) and deleting ask each time.\n"
+)
+
+
 def _keep(path: str) -> None:
     if os.path.exists(path):
         shutil.copy2(path, f"{path}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
@@ -231,7 +239,10 @@ def setup_antigravity(block: str) -> None:
         changed.append(mcp_path)
 
     # agy loads ~/.gemini/GEMINI.md (which the Gemini CLI reads too) and ~/.gemini/config/AGENTS.md
-    # as global rules, both every time, so the section goes in one of them only.
+    # as global rules, both every time, so the section goes in one of them only. agy's terminal
+    # sandbox has no network and hides ~/.config, so there the commands fail ("No base URL") until
+    # run outside it; agent-plugin/antigravity/add-permissions.py puts them on its allow list.
+    block = block.rstrip() + "\n" + AGY_SANDBOX_NOTE
     if _ensure_rule_section(os.path.join(gemini_dir, "GEMINI.md"), block):
         changed.append(os.path.join(gemini_dir, "GEMINI.md"))
 

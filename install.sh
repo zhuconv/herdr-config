@@ -118,6 +118,7 @@ if [ "${1:-}" = "--remote" ]; then
   hc exec --on "$m" -i -- python3 - <agent-plugin/codex/add-agent-note.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-agent-note.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-edit-guard.py
+  hc exec --on "$m" -i -- python3 - <agent-plugin/antigravity/add-permissions.py
   hc exec --on "$m" -i -- python3 - <agent-plugin/shared/add-artifact-site.py
   # The status lines, as on this Mac: Claude Code's and agy's run the scripts sent here; Codex's is
   # its own, with its theme, from agent-plugin/codex/tui.toml (only where Codex has run). Codex's
@@ -393,12 +394,14 @@ fi
 
 # Claude Code: run agent-note on UserPromptSubmit, Stop, SessionStart, PreCompact and
 # PermissionRequest (added once, never twice). Codex: the same hook, trusted (only where Codex has run, ~/.codex).
-# Antigravity CLI: the same hook, and agent-note as its title command (only where agy has run).
+# Antigravity CLI: the same hook, and agent-note as its title command (only where agy has run),
+# its edit guard, and allow rules for what our skills run (hc, Yours, skill scripts).
 # All three share one Yours (artifact-site) MCP and rules configuration.
 python3 agent-plugin/claude/add-agent-note.py
 python3 agent-plugin/codex/add-agent-note.py
 python3 agent-plugin/antigravity/add-agent-note.py
 python3 agent-plugin/antigravity/add-edit-guard.py
+python3 agent-plugin/antigravity/add-permissions.py
 python3 agent-plugin/shared/add-artifact-site.py
 # Claude Code's mods (agent-plugin/claude/mods/short-names and accounts, put in ~/.claude/mods by
 # paths.sh): every new session loads them.
