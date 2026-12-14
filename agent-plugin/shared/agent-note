@@ -1024,15 +1024,23 @@ def codex_name(own, sid, prompt, path):
     """A prompt in a Codex thread (codex()): a thread this saw start unnamed (no name at its first
     prompt here; Codex makes its own a few seconds later) gets a short English name, in the
     background. One that had a name already keeps it: a person's /rename, a fork's, or Codex's own
-    from before."""
+    from before. Codex's database is read only in the background child: with macOS's own Python
+    (/usr/bin/python3, 3.9), a forked child that reads SQLite after its parent did dies of SIGSEGV,
+    so the namer never ran there."""
     if not sid or given_name("codex", sid) or tries("codex", sid) >= NAME_WITHIN:
         return
+    background(lambda: codex_claim(own, sid, prompt, path))
+
+
+def codex_claim(own, sid, prompt, path):
+    """codex_name's first step, in the background child: a thread seen with no name yet is claimed
+    (the claim lets a later prompt's namer go on after Codex has named it), then named."""
     claim = name_file("codex", sid, ".claim")
     if not os.path.exists(claim):
         if codex_thread(sid).get("name"):
             return
         put(claim, "")
-    background(lambda: codex_namer(own, sid, prompt, path))
+    codex_namer(own, sid, prompt, path)
 
 
 def codex_namer(own, sid, prompt, path):
