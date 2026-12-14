@@ -14,7 +14,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home, layout, hc, exec, notify, terminals } from "herdr";
-import { agentOf, claudeIn, FIND, pick, keptFlags, forkArgv, forkSteps, boxReady, forks, renamedTo, noted, elsewhere, remoteArgv, shown, hcsOpen } from "./fork.js";
+import { agentOf, claudeIn, FIND, SAVED, codexTitleName, pick, keptFlags, forkArgv, forkSteps, boxReady, forks, renamedTo, noted, elsewhere, remoteArgv, shown, hcsOpen } from "./fork.js";
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -95,13 +95,22 @@ async function startFork(p, cx) {
   const fg = got.foreground ?? {};
   if (kind === "claude") return forkClaude(p, got, fg, where);
   const at = noted(got.labels);
-  if (!at) return kind === "codex"
-    ? "Codex hasn't said which conversation this is. It says so after its first message here, if it was started with --no-daemon (the codex command in Herdr's terminals adds it)."
-    : "Antigravity hasn't said which conversation this is yet. Send it a message, then fork.";
-  const argv = forkArgv({ kind, session: at.session, flags: at.host ? [] : keptFlags(kind, fg.argv) });
   const before = new Set(panes().filter((x) => x.tab === p.tab).map((x) => x.terminal));
-  if (at.host) openBeside(p, remoteArgv(at.host, argv, at.cwd), where.here, where.via);
-  else openBeside(p, argv, at.cwd ?? fg.cwd ?? where.here, where.via);
+  if (at?.host) {
+    // On another host: copied there as its label says.
+    openBeside(p, remoteArgv(at.host, forkArgv({ kind, session: at.session, flags: [] }), at.cwd), where.here, where.via);
+  } else {
+    // Here: as the machine's records say (fork.js SAVED), since a label can be left by an agent
+    // that ran in the terminal before.
+    const on = where.via ?? machineOf(p.terminal);
+    const r = await exec("python3", ["-c", SAVED, kind, at?.session ?? "-", kind === "codex" ? codexTitleName(got.title) : ""], { on, timeout: 15000 });
+    if (r.code !== 0) return `Couldn't look up the conversation${on ? ` on ${on}` : ""}: ${String(r.stderr ?? "").trim().split("\n").pop() || `exit ${r.code}`}`;
+    const [session, cwd] = String(r.stdout ?? "").trim().split("\t");
+    if (!session) return kind === "codex"
+      ? "Codex hasn't said which conversation this is, and its title names no thread yet. It says so after its first message here, if it was started with --no-daemon (the codex command in Herdr's terminals adds it)."
+      : "Antigravity hasn't said which conversation this is yet. Send it a message, then fork.";
+    openBeside(p, forkArgv({ kind, session, flags: keptFlags(kind, fg.argv) }), cwd || at?.cwd || fg.cwd || where.here, where.via);
+  }
   const copy = await appeared(cx, p.tab, before);
   if (!copy) return "The copy's pane didn't show up.";
   return settle(cx, copy, kind, forkSteps(kind, sessionName(p)));

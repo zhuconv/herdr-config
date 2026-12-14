@@ -11,10 +11,11 @@
 // The copy keeps the flags that set how the session runs: model, permissions, sandbox, a session's
 // own settings (my-tabs reopen.js keeps the same when an agent starts again).
 // Claude's session comes from Claude Code's own records (FIND), Codex's and agy's from the labels
-// the hook (agent-plugin/shared/agent-note) puts on the pane. A conversation the pane only shows,
+// the hook (agent-plugin/shared/agent-note) puts on the pane, checked against their records, and
+// for Codex from the thread name its title shows (SAVED). A conversation the pane only shows,
 // running on another host (a cluster compute node, reached through ssh or idev), is copied on
 // that host: see noted and remoteArgv.
-// Pure but FIND, a shell script for exec (node test: .dev/test/fork.test.mjs).
+// Pure but FIND and SAVED, scripts for exec (node test: .dev/test/fork.test.mjs).
 
 // The agent a pane shows, by what the agent reports (OSC 7501 `app`, which reaches the pane through
 // ssh too), else by the pane's program: "claude", "codex", "agy" or null.
@@ -117,10 +118,11 @@ export function keptFlags(kind, argv) {
 // The command that starts the copy: { kind, session, name, flags } → argv. Claude's copy is named
 // as it starts (unnamed, it would take the session's own name); Codex's and agy's once they run
 // (forkSteps). Codex's runs its session itself (--no-daemon), so the hook labels its pane and the
-// copy can be forked in turn.
+// copy can be forked in turn. It also skips Codex's check for a newer Codex: while one is out,
+// Codex starts with a menu (update now, skip) instead of its box, so the copy would never be named.
 export function forkArgv(found) {
   const flags = found.flags ?? [];
-  if (found.kind === "codex") return ["codex", "fork", "--no-daemon", ...flags, found.session];
+  if (found.kind === "codex") return ["codex", "fork", "--no-daemon", "-c", "check_for_update_on_startup=false", ...flags, found.session];
   if (found.kind === "agy") return ["agy", "--conversation", found.session, ...flags];
   const name = forkName(found.name);
   return ["claude", "--resume", found.session, "--fork-session", ...(name ? ["-n", name] : []), ...flags];
@@ -201,6 +203,87 @@ export function elsewhere(labels) {
   const at = noted(labels);
   return at?.host ? at : null;
 }
+
+// The thread name in a Codex terminal's title, "<name> | <folder>", without the spinner or mark
+// before it; "" before the thread has a name (the title is the folder alone).
+export function codexTitleName(title) {
+  const s = String(title ?? "");
+  const i = s.lastIndexOf(" | ");
+  return i < 0 ? "" : s.slice(0, i).replace(/^[^\p{L}\p{N}]+/u, "").trim();
+}
+
+// The conversation to copy, as the pane's machine records it, for python3 -c: argv kind ("codex"
+// or "agy"), the id the pane's label names ("-" for none), and for Codex the thread name its title
+// shows (codexTitleName). Prints "<id>\t<folder>" (the folder: Codex's record of it, else empty),
+// or nothing when there's none.
+// The label alone can't be trusted: the hook labels the terminal, and a Codex that hands its
+// session to Codex's shared background server (started without --no-daemon) never labels it, so
+// the label of an agent that ran in the terminal before stays. Seen 2026-12-14: a Claude quit at
+// once, then such a Codex, and `codex fork` got the Claude's id ("No saved session found").
+// - agy: the label's conversation, if agy keeps it (conversations/<id>.db).
+// - Codex: the label's thread, if Codex keeps it (sessions/<y>/<m>/<d>/rollout-<time>-<id>.jsonl,
+//   a resumed one adds _<n>) and the title doesn't name another thread; else the thread named in
+//   the title (Codex's index, session_index.jsonl): one being written now first, then the latest,
+//   since names repeat. A shortened name agrees with a name it begins. As the phone hub finds a
+//   Codex's thread (mobile hub/remote.py codexfind).
+export const SAVED = String.raw`import glob, json, os, re, sys
+kind, tid, name = sys.argv[1:4]
+isid = lambda t: re.fullmatch(r"[0-9A-Fa-f][0-9A-Fa-f-]{7,}", t or "") is not None
+if kind == "agy":
+    if isid(tid) and os.path.isfile(os.path.expanduser("~/.gemini/antigravity-cli/conversations/%s.db" % tid)):
+        print(tid + "\t")
+    sys.exit()
+if kind != "codex":
+    sys.exit()
+home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+
+def files(t):
+    if not isid(t):
+        return []
+    found = glob.glob(os.path.join(home, "sessions", "*", "*", "*", "rollout-*-%s*.jsonl" % t))
+    return sorted(found, key=os.path.getmtime, reverse=True)
+
+names = {}
+try:
+    with open(os.path.join(home, "session_index.jsonl"), encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get("id") and d.get("thread_name"):
+                names[str(d["id"])] = (str(d["thread_name"]), str(d.get("updated_at") or ""))
+except OSError:
+    pass
+
+def same(a, b):
+    ca, cb = (re.sub(r"(\.\.\.|…)$", "", s).rstrip() for s in (a, b))
+    return a == b or ca == cb or (ca != a and len(ca) >= 10 and cb.startswith(ca)) or (cb != b and len(cb) >= 10 and ca.startswith(cb))
+
+def show(t, fs):
+    cwd = ""
+    try:
+        with open(fs[0], encoding="utf-8", errors="replace") as fh:
+            meta = json.loads(fh.readline()).get("payload")
+        if isinstance(meta, dict) and isinstance(meta.get("cwd"), str):
+            cwd = meta["cwd"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    print(t + "\t" + cwd.replace("\t", " ").replace("\n", " "))
+    sys.exit()
+
+own = names.get(tid, ("", ""))[0]
+if files(tid) and not (name and own and not same(own, name)):
+    show(tid, files(tid))
+if name:
+    try:
+        live = set(os.path.splitext(n)[0] for n in os.listdir(os.path.join(home, "thread-writer-locks")))
+    except OSError:
+        live = set()
+    for t in sorted((t for t in names if same(names[t][0], name)), key=lambda t: (t in live, names[t][1]), reverse=True):
+        if files(t):
+            show(t, files(t))
+`;
 
 const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
