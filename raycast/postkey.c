@@ -1,6 +1,6 @@
 // postkey <pid> <keycode> [cmd|shift|alt|ctrl]...: presses a key in one app only.
 // The event goes straight to that process, so global hotkeys (Raycast's) don't see it.
-// ~/Documents/Raycast/bear/herdr-waiting.sh uses it to hand ⌘G back to VS Code.
+// ~/raycast-scripts/herdr-waiting.sh uses it to hand ⌘G back to VS Code.
 // Posting needs Accessibility for the app that runs it (Raycast); without it, exit 3.
 // Build (the default SDK, 27.0, is newer than this toolchain; 26.5 matches):
 //   clang -O2 -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk -framework ApplicationServices -o ~/.local/bin/postkey ~/.local/share/postkey/postkey.c

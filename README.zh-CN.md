@@ -111,7 +111,7 @@ git clone https://github.com/zhuconv/herdr-config.git ~/herdr-config
 
 被替换的文件会先备份到 `~/.config/herdr-app.backup-<时间>/`，脚本支持反复幂等执行。装完只需做两步一次性系统设置：
 
-1. **Raycast → Settings → Extensions：** 点 **+ → Add Script Directory** 添加 `~/Documents/Raycast/herdr`，给 *Go to Waiting Agent* 绑定快捷键 `⌘G`。
+1. **Raycast → Settings → Extensions：** 点 **+ → Add Script Directory** 添加 `~/raycast-scripts`，给 *Go to Waiting Agent* 绑定快捷键 `⌘G`。
 2. **系统设置 → 隐私与安全性 → 辅助功能：** 允许 **Raycast**（确保在 VS Code 内按 `⌘G` 依然正常触发“查找下一个”）。
 
 ### 2. 部署到远程服务器 / 集群（`hc`）

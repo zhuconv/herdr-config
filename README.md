@@ -111,7 +111,7 @@ git clone https://github.com/zhuconv/herdr-config.git ~/herdr-config
 
 Existing files are backed up to `~/.config/herdr-app.backup-<timestamp>/` before replacement, and `./install.sh` is idempotent. Finish two one-time macOS steps afterward:
 
-1. **Raycast → Settings → Extensions:** press **+ → Add Script Directory** pointing to `~/Documents/Raycast/herdr`, then bind `⌘G` to *Go to Waiting Agent*.
+1. **Raycast → Settings → Extensions:** press **+ → Add Script Directory** pointing to `~/raycast-scripts`, then bind `⌘G` to *Go to Waiting Agent*.
 2. **System Settings → Privacy & Security → Accessibility:** allow **Raycast** (so `⌘G` still forwards *Find Next* inside VS Code).
 
 ### 2. Provision a Remote Machine (`hc`)

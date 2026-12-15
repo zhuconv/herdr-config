@@ -45,15 +45,10 @@ ITEMS=(
   "agent-plugin/antigravity/statusline.sh|$HOME/.config/antigravity/statusline.sh"
   "agent-plugin/antigravity/edit-guard.py|$HOME/.local/bin/agy-edit-guard"
   "raycast/postkey.c|$HOME/.local/share/postkey/postkey.c"
+  # Raycast's global ⌘G. Not in ~/Documents: iCloud offloads files there when the disk runs
+  # low, and Raycast then drops the script it can't read, and its ⌘G with it.
+  "raycast/herdr-waiting.sh|$HOME/raycast-scripts/herdr-waiting.sh"
   "herdr-shell/|$HOME/.config/herdr-shell/"
 )
 SKIP=(--exclude gpui-kit.d.ts --exclude jsconfig.json --exclude .DS_Store --exclude __pycache__/
   --exclude /tsconfig.json --exclude /.claude-plugin/types/)
-
-# The Raycast script lives in whichever Raycast script folder holds it already;
-# a new Mac gets ~/Documents/Raycast/herdr.
-raycast_script() {
-  local found
-  found=$(find "$HOME/Documents/Raycast" -name herdr-waiting.sh 2>/dev/null | head -1)
-  echo "${found:-$HOME/Documents/Raycast/herdr/herdr-waiting.sh}"
-}

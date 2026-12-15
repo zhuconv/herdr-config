@@ -14,8 +14,6 @@ for item in "${ITEMS[@]}"; do
   mkdir -p "$(dirname "${dst%/}")"
   rsync -a --delete "${SKIP[@]}" "$src" "$dst"
 done
-rc=$(raycast_script)
-[ -f "$rc" ] && cp "$rc" raycast/herdr-waiting.sh
 # Codex's status line and theme: only those keys of ~/.codex/config.toml (agent-plugin/codex/tui.toml).
 python3 agent-plugin/codex/add-statusline.py --save
 

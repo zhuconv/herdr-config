@@ -194,7 +194,7 @@ export default class Tabs extends View {
     });
     this.sweeper = cx.timer.every(15000, () => this.reopen.sweep());
     // my-tabs: "waiting" (⌘G) goes to the agent that rang last (waiting.js). "waiting away"
-    // comes from the Raycast hotkey (~/Documents/Raycast/bear/herdr-waiting.sh) when Herdr wasn't
+    // comes from the Raycast hotkey (~/raycast-scripts/herdr-waiting.sh) when Herdr wasn't
     // in front, so the focused agent isn't one you were looking at.
     // my-tabs: ⌃Tab / ⌃⇧Tab ("switch" / "switch-back") open the switcher (mods/agent-switcher)
     // over the panes in the order you last focused them (recent.js). Herdr redraws the bar

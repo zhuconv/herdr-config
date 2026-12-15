@@ -446,12 +446,6 @@ build_c "$H/mods/my-projects/optwatch.c" "$HOME/.local/bin/herdr-optwatch" \
 # herdr-update-check: run it when Herdr's update pill shows, and again after the restart.
 ln -sfn "$PWD/update-check.py" "$HOME/.local/bin/herdr-update-check"
 
-rc=$(raycast_script)
-mkdir -p "$(dirname "$rc")"
-[ -e "$rc" ] && ! cmp -s raycast/herdr-waiting.sh "$rc" && keep "$rc"
-cp raycast/herdr-waiting.sh "$rc"
-chmod +x "$rc"
-
 herdr-app do layout.switch --name my-main >/dev/null 2>&1 || true
 
 [ -d "$backup" ] && echo "Replaced files were saved in $backup"
@@ -459,7 +453,7 @@ cat <<EOF
 Done. Herdr picks the changes up live (in Herdr, ⌘⇧L switches layouts if my-main isn't shown).
 Two steps only you can do, once per Mac:
   1. Raycast → Settings → Extensions: if "Go to Waiting Agent" isn't listed, press + →
-     Add Script Directory → $(dirname "$rc"). Then record ⌘G as its hotkey.
+     Add Script Directory → ~/raycast-scripts. Then record ⌘G as its hotkey.
   2. System Settings → Privacy & Security → Accessibility: allow Raycast
      (so ⌘G still does find-next in VS Code).
 EOF
