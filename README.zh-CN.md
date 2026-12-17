@@ -22,7 +22,7 @@
 | 完成 / 等待输入响铃弹窗 + 全局 `⌘G` 跳转 | ✅（含 `claude attach`） | ✅ | ✅ |
 | `⌘⇧T` 恢复已关标签页并接回退出的对话 | ✅（`--resume`） | 恢复 Tab | ✅（`--conversation`） |
 | `./install.sh --remote` 远程服务器一键部署 | ✅ | ✅（`--no-daemon` + 自动信任） | ✅ |
-| 统一 Artifact 作品空间（[Yours / `artifact-site`](https://github.com/lexmount/artifact-site)） | ✅（全 `/auth` 轮换号互通） | ✅ | ✅ |
+| 统一 Artifact 作品空间（自建的 [Yours / `artifact-site`](https://github.com/lexmount/artifact-site)） | ✅（全 `/auth` 轮换号互通） | ✅ | ✅ |
 | 状态栏：模型 · 上下文用量 · 目录与 git · effort · 套餐用量 | ✅（`statusline.sh`，周额度） | ✅（内置项目 + Catppuccin Mocha 主题） | ✅（`statusline.sh`，周额度） |
 
 ---
@@ -68,7 +68,7 @@
 | 功能 | 作用与体验 |
 |---|---|
 | **Claude 会话级 / 整机账号切换** | `/auth <别名>` 仅切换当前会话及其 Subagent 使用的 `cswap` 账号（不影响同机其他会话）；`/auth-all <别名>` 切换整机；`~/.claude/mods/accounts/signin` 一键补登缺失或过期账号（账号表存于仓库外的 `~/.config/claude-accounts/accounts.json`）。 |
-| **三端共用 Artifact 空间（`Yours`）与 `diagram-design`** | Claude（所有 `/auth` 账号）、Codex 与 `agy` 通过 `~/.config/artifact-site`（不进仓库，`--remote` 以 `0600` 同步）读写同一个 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 作品库，同时禁用 Claude 内置的官方 `Artifact` 工具，换号不再丢失页面写权限。三个 agent 都照内置工具的做法发布：做完的、给别人看的东西，以及本来就是拿来看、拿来用的东西，不等你开口就发成私有页面并给出链接（规则照内置工具的发布策略，用我们自己的话写）。画图统一改用 [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design)（由 `install.sh` 通过 `npx skills` 装入 `~/.agents/skills/diagram-design` 并软链给 Claude 和 `agy`，顶替 Claude Code 内置的 `artifact-diagramming`）；Claude Code 自带的 `artifact-design` 改成同名 Yours 版供三端共用，同时通过 `skillOverrides` 关掉 `artifact-capabilities` 与内置 `artifact-diagramming`。配套 `artifact-md` 将 Markdown（GFM、提示框、Mermaid、KaTeX、代码高亮）一键渲染发布或同链接原位更新。 |
+| **三端共用 Artifact 空间（`Yours`）与 `diagram-design`** | Claude（所有 `/auth` 账号）、Codex 与 `agy` 通过 `~/.config/artifact-site`（不进仓库，`--remote` 以 `0600` 同步）读写同一个 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 作品库（我们自己部署的这个开源项目，地址和 token 都在 `~/.config/artifact-site` 里），同时禁用 Claude 内置的官方 `Artifact` 工具，换号不再丢失页面写权限。三个 agent 都照内置工具的做法发布：做完的、给别人看的东西，以及本来就是拿来看、拿来用的东西，不等你开口就发成私有页面并给出链接（规则照内置工具的发布策略，用我们自己的话写）。画图统一改用 [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design)（由 `install.sh` 通过 `npx skills` 装入 `~/.agents/skills/diagram-design` 并软链给 Claude 和 `agy`，顶替 Claude Code 内置的 `artifact-diagramming`）；Claude Code 自带的 `artifact-design` 改成同名 Yours 版供三端共用，同时通过 `skillOverrides` 关掉 `artifact-capabilities` 与内置 `artifact-diagramming`。配套 `artifact-md` 将 Markdown（GFM、提示框、Mermaid、KaTeX、代码高亮）一键渲染发布或同链接原位更新。 |
 | **Claude 快捷短命令** | `/ren`（`/rename`）、`/u`（`/usage`）、`/m`（`/model`）、`/st`（`/status`）敲空格即展开为完整命令，或直接回车执行。 |
 | **Antigravity (`agy`) 编辑护栏** | 通过 `PreToolUse` 钩子（`agy-edit-guard`）给 `agy` 补齐 Claude Code 的 `str_replace` 安全语义：`edit_file` 的 `Target` 必须唯一匹配（拦截静默全替）、已存在非空文件禁止 `write_file` 整文件覆写、`run_command` 用脚本或重定向写文件强制触发 `force_ask` 确认；只写临时区（`/tmp`、`$TMPDIR`、agy 的 brain 目录、`~/.cache/workers`）的命令不问。它的放行规则（`add-permissions.py`）让 `hc`、Yours（`artifact-site`、`artifact-md` 和 artifact-site MCP 工具）以及 hc-find、diagram-design 的脚本直接运行；改作品访问权限或删除作品仍要确认。 |
 | **Herdr 更新前后自动体检** | Herdr 下载新版本后标签栏自动运行 `herdr-update-check` 检查内部 API、布局格式与远程 `herdr-core` 补丁兼容性并弹通知；重启后再自检所有 Mod 是否正常加载。 |
@@ -179,7 +179,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | 路径 | 职责说明 |
 |---|---|
 | `agent-plugin/shared/agent-note` | **Claude Code**、**Codex**（`agent-note codex`）与 **Antigravity**（`agent-note antigravity` + `agent-note agy-title`）共用的核心钩子：维护 `⌃Tab` 卡片、给新会话起简短英文名（Claude 的经由 `agent-note claude-name`：一个回答即会话名的 `UserPromptSubmit` 钩子）、追踪 `claude attach` 后台状态、记录计算节点主机名供 Fork 使用，并屏蔽空闲压缩假提醒。 |
-| `agent-plugin/shared/artifact-site-mcp`、`artifact-md`、`add-artifact-site.py` | 三端共用的 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 接入：本地 stdio MCP 启动器（优先调 Node 24 CLI，无 Node 服务器自动回退纯 Python 3.9+ HTTP 转发）、Markdown/Mermaid/KaTeX 单页渲染发布器（`artifact-md`），以及幂等三端配置脚本（MCP、写进各家全局规则的发布与 `diagram-design` 画图路由规则、禁用内置 `Artifact` 工具并隐藏 `artifact-capabilities` 与内置 `artifact-diagramming`）。 |
+| `agent-plugin/shared/artifact-site-mcp`、`artifact-md`、`add-artifact-site.py` | 三端共用的自建 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 接入（代码里不写死地址：每台机器从 `~/.config/artifact-site/config.json` 读，没配置就报错，不会退回任何托管服务）：本地 stdio MCP 启动器（优先调 Node 24 CLI，无 Node 服务器自动回退纯 Python 3.9+ HTTP 转发）、Markdown/Mermaid/KaTeX 单页渲染发布器（`artifact-md`），以及幂等三端配置脚本（MCP、写进各家全局规则的发布与 `diagram-design` 画图路由规则、禁用内置 `Artifact` 工具并隐藏 `artifact-capabilities` 与内置 `artifact-diagramming`）。 |
 | `agent-plugin/shared/hcme` | 打印所在终端的 `hc` 地址（如 `mba/t5c`）。它是 `~/.local/bin` 里的命令而不是 shell 函数，所以 agent 的 `!` 和 shell 工具里也能用；`install.sh` 配置的每台机器都会装上。 |
 | `agent-plugin/shared/skills/hc-workers/`、`hc-find/` | 跨机器 Worker 调度（含 Slurm 集群指南 `vista.md`）与按名查找会话/读取记录的共享 Skill，统一装入 `~/.agents/skills/` 并软链至 `~/.claude/skills/`（Codex 与 `agy` 直接读取 `~/.agents/skills/`，无需链接）。 |
 | `agent-plugin/claude/` | Claude Code `short-names` Mod（短命令别名）、`accounts` Mod（`/auth`、`/auth-all`、`signin`、`#acct=` 链接标）、状态栏脚本 `statusline.sh`（Claude Code 没传用量时，最多一分钟问一次 Anthropic 的用量接口）及 `settings.json` 安装脚本（状态栏那个会保留你自己设的状态栏）。`builtin-skills/` 是私有子模块：Claude Code 自带 `artifact-design` skill 的 Yours 版，改编自 [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts) 提取的原文；因为文字是 Anthropic 的，所以不公开。拉得到这个子模块的机器上，`install.sh` 会把它链接给三个 agent，拉不到时 Claude Code 用它自带的。 |

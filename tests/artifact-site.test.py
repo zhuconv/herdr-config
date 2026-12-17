@@ -25,7 +25,7 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
             (home / ".gemini/antigravity-cli").mkdir(parents=True)
             (home / ".config/artifact-site").mkdir(parents=True)
             (home / ".config/artifact-site/config.json").write_text(
-                json.dumps({"baseUrl": "https://yours.lexmount.com/artifact-site"}),
+                json.dumps({"baseUrl": "https://artifacts.example"}),
                 encoding="utf-8",
             )
             (home / ".claude/settings.json").write_text(
@@ -54,6 +54,8 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
             self.assertIn("mcp__artifact-site__*", st["permissions"]["allow"])
             self.assertIn("# Existing rule", (home / ".claude/CLAUDE.md").read_text(encoding="utf-8"))
             self.assertIn("# Unified Artifacts", (home / ".claude/CLAUDE.md").read_text(encoding="utf-8"))
+            self.assertIn("Yours (`https://artifacts.example`)", (home / ".claude/CLAUDE.md").read_text(encoding="utf-8"))
+            self.assertIn("`https://artifacts.example/s/<slug>`", (home / ".claude/CLAUDE.md").read_text(encoding="utf-8"))
             self.assertIn("[mcp_servers.artifact-site]", (home / ".codex/config.toml").read_text(encoding="utf-8"))
             agy_mcp = json.loads((home / ".gemini/config/mcp_config.json").read_text(encoding="utf-8"))
             self.assertIn("artifact-site", agy_mcp["mcpServers"])
@@ -107,7 +109,7 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
             (home / ".codex").mkdir()
             (home / ".config/artifact-site").mkdir(parents=True)
             (home / ".config/artifact-site/config.json").write_text(
-                json.dumps({"baseUrl": "https://yours.lexmount.com/artifact-site"}), encoding="utf-8"
+                json.dumps({"baseUrl": "https://artifacts.example"}), encoding="utf-8"
             )
             new = (
                 "[mcp_servers.artifact-site]\ncommand = "
@@ -130,6 +132,29 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
                 self.assertEqual(
                     (home / ".codex/config.toml").read_text(encoding="utf-8"), 'model = "o3"\n\n' + new + gap + rest
                 )
+
+    def test_no_address_configured_names_the_config_and_publishes_nowhere(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp)
+            (home / ".claude").mkdir()
+            env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+            for k in ("ARTIFACT_SITE_URL", "ARTIFACT_HUB_URL", "ARTIFACT_SITE_CONFIG_DIR", "ARTIFACT_HUB_CONFIG_DIR"):
+                env.pop(k, None)
+            subprocess.run(["python3", str(ADD_SCRIPT)], env=env, capture_output=True, text=True, check=True)
+            rules = (home / ".claude/CLAUDE.md").read_text(encoding="utf-8")
+            self.assertIn("Yours (the `baseUrl` in `~/.config/artifact-site/config.json`)", rules)
+            self.assertNotIn("lexmount", rules)
+            r = subprocess.run(["python3", str(MCP_SCRIPT)], env={**env, "ARTIFACT_SITE_FORCE_PY_MCP": "1"},
+                               input="", capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("no Yours address configured", r.stderr)
+            md = home / "doc.md"
+            md.write_text("# T\n\nx\n", encoding="utf-8")
+            r = subprocess.run(["python3", str(ARTIFACT_MD), "publish", str(md), "--title", "T"], env=env,
+                               capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            # The Node CLI, where installed, refuses first with its own wording.
+            self.assertRegex(r.stderr, r"no Yours address configured|No base URL")
 
     def test_artifact_md_render(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

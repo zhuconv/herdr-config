@@ -215,8 +215,9 @@ if [ "${1:-}" = "--remote" ]; then
       done' sh $names
   fi
   if [ -f "$HOME/.config/artifact-site/config.json" ]; then
+    # The tokens there mirror this Mac's, so a deployment retired here loses its token there too.
     COPYFILE_DISABLE=1 tar --no-xattrs -C "$HOME/.config" -cf - artifact-site | hc exec --on "$m" -i -- sh -c '
-      umask 077; mkdir -p "$HOME/.config" && tar -C "$HOME/.config" -xf - &&
+      umask 077; mkdir -p "$HOME/.config" && rm -rf "$HOME/.config/artifact-site/tokens" && tar -C "$HOME/.config" -xf - &&
       chmod 700 "$HOME/.config/artifact-site" "$HOME/.config/artifact-site/tokens" 2>/dev/null || true
       chmod 600 "$HOME/.config/artifact-site/config.json" "$HOME/.config/artifact-site/tokens/"* 2>/dev/null || true'
   fi
