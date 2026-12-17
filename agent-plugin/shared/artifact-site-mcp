@@ -62,7 +62,9 @@ def load_connection(explicit_base: str | None = None) -> tuple[str, str | None]:
                 pass
 
     env_base = _env("ARTIFACT_SITE_URL", "ARTIFACT_HUB_URL")
-    raw_base = explicit_base or env_base or stored.get("baseUrl") or "https://yours.lexmount.com/artifact-site"
+    raw_base = explicit_base or env_base or stored.get("baseUrl")
+    if not raw_base:
+        sys.exit("artifact-site-mcp: no Yours address configured: set baseUrl in ~/.config/artifact-site/config.json (install.sh copies this Mac's) or ARTIFACT_SITE_URL")
     base, host_key = _target(raw_base)
 
     token = _env("ARTIFACT_SITE_TOKEN", "ARTIFACT_HUB_TOKEN")
