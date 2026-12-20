@@ -133,6 +133,12 @@ class ReopenTest(unittest.TestCase):
         )
         self.assertEqual(reopen.reopen_command("/w", "cswap", "1", [], None, "x"), "cd /w && cswap run 1 --share-history -- --resume x")
 
+    def test_a_copy_gets_the_sessions_name_back(self):
+        self.assertEqual(reopen.rename_command("skydive-infer"), "/rename skydive-infer")
+        self.assertEqual(reopen.rename_command("  two\nwords "), "/rename two words")
+        self.assertIsNone(reopen.rename_command(None))
+        self.assertIsNone(reopen.rename_command("  "))
+
     def test_background_commands_are_found_among_the_sessions_children(self):
         ps = "\n".join([
             "  100     1 claude --resume abc",
@@ -177,6 +183,19 @@ class ReopenTest(unittest.TestCase):
         with open(os.path.join(d, "claude.json"), "w") as f:
             json.dump({"projects": {"/": {"hasTrustDialogAccepted": True}}}, f)
         return os.path.join(d, "claude.json")
+
+    def test_a_session_whose_turn_is_done_or_failed_gets_the_text_but_not_one_at_a_dialog(self):
+        for state, expected in (("idle", [("send", "--if", "idle", "t9", "/exit")]), ("done", [("send", "t9", "/exit")]), ("error", [("send", "t9", "/exit")])):
+            sent = []
+            reopen.terminal = lambda _term, state=state: {"status": {"state": state}}
+            reopen.hc = lambda *args, timeout=30: (sent.append(args), reopen.subprocess.CompletedProcess(args, 0, "", ""))[1]
+            self.assertTrue(reopen.send_when_idle("t9", "/exit", 10))
+            self.assertEqual(sent, expected)
+        sent = []
+        reopen.terminal = lambda _term: {"status": {"state": "blocked"}}
+        reopen.hc = lambda *args, timeout=30: (sent.append(args), reopen.subprocess.CompletedProcess(args, 0, "", ""))[1]
+        self.assertFalse(reopen.send_when_idle("t9", "/exit", 10))
+        self.assertEqual(sent, [])
 
     def test_another_account_signed_in_there_is_left_alone(self):
         t = FakeTerminal(logged_in="someone@example.com")

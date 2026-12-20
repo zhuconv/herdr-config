@@ -139,6 +139,13 @@ def cursor_step(lines, is_target):
     return "down" if target > cursor else "up"
 
 
+def rename_command(name):
+    """What gives a copy the session's name back: Claude Code names a copy after
+    its first prompt. None for a session without one."""
+    words = (name or "").split()
+    return "/rename " + " ".join(words) if words else None
+
+
 def is_copy_option(line):
     return "Copy to" in line
 
@@ -243,11 +250,20 @@ def find_cswap():
 
 
 def send_when_idle(term, text, wait):
-    """Types text and Enter once the terminal's program is idle; False if it never was."""
+    """Types text and Enter once the terminal's program waits for input: idle, its
+    turn done, or the turn ended on an error such as a usage limit, the session
+    most often switched. False if it never did (a turn ran on, or a dialog waits)."""
     end = time.time() + wait
     while time.time() < end:
-        if hc("send", "--if", "idle", term, text).returncode == 0:
-            return True
+        state = (terminal(term).get("status") or {}).get("state")
+        if state == "idle":
+            if hc("send", "--if", "idle", term, text).returncode == 0:
+                return True
+        elif state in ("done", "error"):
+            # hc's --if knows idle and working alone. Here only a person, or a
+            # usage limit's own continuing, starts the next turn.
+            if hc("send", term, text).returncode == 0:
+                return True
         time.sleep(2)
     return False
 
@@ -380,6 +396,13 @@ def reopen(a, found):
         raise Stop("hc couldn't type the reopen command")
     how = watch(a, folder, time.time() + 240)
     log(a.session, "it runs as %s (%s)" % (a.email, "copied, with a new session id" if how == "copied" else "the same session, resumed"))
+    rename = rename_command(rec.get("name")) if how == "copied" else None
+    if rename:
+        if send_when_idle(a.terminal, rename, 60):
+            log(a.session, "gave the copy its name back")
+            time.sleep(1.0)
+        else:
+            log(a.session, "the copy never went idle, so it keeps the name Claude Code gave it")
     if a.then:
         if send_when_idle(a.terminal, a.then, 120):
             log(a.session, "sent the message")
