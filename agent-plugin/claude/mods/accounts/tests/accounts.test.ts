@@ -715,9 +715,7 @@ test("a session with a config folder of its own, a reopened copy's, knows the bu
   const s = sessionOn(m)
   await s.start()
   const r = await s.auth('jian')
-  expect(r.text.split('\n')[0]).toBe(
-    'Reopening this session as jian: in a moment it closes and comes back in this terminal signed in as jian (jian@example.com). If Claude Code asks to copy the conversation to that account, the answer is yes: the copy gets a new session id, and the original stays with gt.',
-  )
+  expect(r.text.split('\n')[0]).toBe('Reopening this session as jian: in a moment it closes, and this terminal opens it again signed in as jian (jian@example.com).')
   expect(m.helper[0]?.slice(0, 6)).toEqual(['--terminal', 't7', '--session', 'session-1', '--config-dir', `${HOME}/.claude-swap-backup/sessions/x`])
   expect(m.asked).toEqual([])
   expect(m.statusLine).toBe(undefined)
@@ -846,32 +844,34 @@ function inTerminal() {
 }
 const HELPER = ['--terminal', 't9', '--session', 'session-1', '--config-dir', '/home/me/.claude']
 
-test('in an hc terminal, /auth has ./reopen bring the session back signed in as that account', async () => {
+test('in an hc terminal, /auth has ./reopen close the session and open it again as that account, its questions left to the person', async () => {
   const m = inTerminal()
   const s = sessionOn(m)
   await s.start()
   const r = await s.auth('gt')
-  expect(m.helper).toEqual([[...HELPER, '--slot', '1', '--email', 'gt@example.com']])
+  expect(m.helper).toEqual([[...HELPER, '--slot', '1']])
   const said = r.text.split('\n')
-  expect(said[0]).toBe(
-    'Reopening this session as gt: in a moment it closes and comes back in this terminal signed in as gt (gt@example.com). If Claude Code asks to copy the conversation to that account, the answer is yes: the copy gets a new session id, and the original stays with jian.',
+  expect(said[0]).toBe('Reopening this session as gt: in a moment it closes, and this terminal opens it again signed in as gt (gt@example.com).')
+  expect(said[1]).toBe(
+    'Claude Code asks there first, and the answers are yours: trust the folder if asked; if it says the session belongs to another account, choose "Copy to gt@example.com … and continue", then Continue. The copy gets a new session id, and the original stays with jian.',
   )
-  expect(said[1]).toBe("The conversation, files Claude read included, then goes to that account, whose organization's admins may be able to read it.")
-  expect(said[2]).toContain('~/.cache/claude-accounts/reopen.log')
-  expect(r.context?.[0]).toContain('it is closing now, and reopens signed in as "gt"')
+  expect(said[2]).toBe("The conversation, files Claude read included, then goes to that account, whose organization's admins may be able to read it.")
+  expect(said[3]).toBe("If it doesn't open, ~/.cache/claude-accounts/reopen.log says why.")
+  // No note for the model: the session closes, and a note left last comes back answered by a placeholder.
+  expect(r.context).toBe(undefined)
   // Nothing kept, no token asked: the copy has a login of its own.
   expect(m.store).toEqual({ [BLIND]: true })
   expect(m.statusLine).toBe(undefined)
   expect(m.asked).toEqual([])
 })
 
-test('a message after the alias goes to ./reopen, for the copy once it runs', async () => {
+test('a message after the alias is left to the person where the session reopens', async () => {
   const m = inTerminal()
   const s = sessionOn(m)
   await s.start()
   const r = await s.auth('GT  carry on with the plan,\nstep 2')
-  expect(m.helper).toEqual([[...HELPER, '--slot', '1', '--email', 'gt@example.com', '--then', 'carry on with the plan,\nstep 2']])
-  expect(r.text).toContain('Once it runs, it gets your message: carry on with the plan,')
+  expect(m.helper).toEqual([[...HELPER, '--slot', '1']])
+  expect(r.text).toContain("Send your message once it's back: carry on with the plan,")
 })
 
 test("when ./reopen can't, /auth gives its reason and the steps by hand", async () => {
@@ -924,7 +924,7 @@ test('a dropped choice in an hc terminal says /auth again reopens the session', 
   await s.start()
   expect(m.logs).toEqual([
     "/auth gt didn't take: this build of Claude Code no longer lets a mod change its model requests, so this session kept running as jian. /auth gt is off now.",
-    '/auth gt again reopens this conversation as gt: it closes and comes back in this terminal signed in as gt.',
+    '/auth gt again reopens this conversation as gt: it closes, and this terminal opens it again signed in as gt.',
   ])
   expect(m.helper).toEqual([])
 })

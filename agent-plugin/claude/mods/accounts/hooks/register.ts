@@ -14,9 +14,9 @@
 //   account (see "/auth: one session" below). That needs a build of Claude Code
 //   whose model requests pass a mod's http.fetch hook, and from about 2.1.347
 //   none does. There /auth reopens the session instead: in its hc terminal,
-//   ./reopen closes it and runs `cswap run`, which brings the conversation back
-//   signed in as that account, as a copy where Claude Code asks for one.
-//   /auth <alias> <message> then sends the message there.
+//   ./reopen closes it and runs `cswap run`, which opens the conversation again
+//   signed in as that account. What Claude Code asks there (folder trust,
+//   copying the conversation to that account) is left to the person.
 // - /auth-all <alias> switches this machine's Claude login to that account with
 //   cswap, and every session on it follows. A login cswap hasn't saved yet is
 //   saved first: a switch would otherwise write over it. For an account with no
@@ -358,10 +358,11 @@ export async function authAll($: EngineInterface, wanted: string, st?: SessionSt
 // Where it doesn't (seen reopening a copy back on the account it came from),
 // the session itself resumes, without its earlier thinking. That profile keeps
 // its own list of trusted folders, so it may ask that first. In an hc
-// terminal, /auth has ./reopen do all of it, the person's /auth being their
-// answer to Claude Code's question; it refuses while a turn or an agent is at
-// work, and ./reopen while a background command runs, which closing would end.
-// Anywhere else /auth gives the steps.
+// terminal, /auth has ./reopen close the session and type that command, and
+// leaves Claude Code's questions to the person (the user's choice: answering
+// them by script proved hard to get right); it refuses while a turn or an agent
+// is at work, and ./reopen while a background command runs, which closing would
+// end. Anywhere else /auth gives the steps.
 
 /** The account /auth runs a session as. */
 export type Chosen = { alias: string; email: string; org: string | null }
@@ -670,7 +671,7 @@ async function dropChoice($: EngineInterface, st: SessionState) {
   const name = await ownName($)
   const steps =
     'term' in (await paneOf($))
-      ? [`/auth ${c.alias} again reopens this conversation as ${c.alias}: it closes and comes back in this terminal signed in as ${c.alias}.`]
+      ? [`/auth ${c.alias} again reopens this conversation as ${c.alias}: it closes, and this terminal opens it again signed in as ${c.alias}.`]
       : await reopenSteps($, c.alias, c.email, c.org)
   for (const line of [`/auth ${c.alias} didn't take: this build of Claude Code no longer lets a mod change its model requests, so this session kept running as ${name}. /auth ${c.alias} is off now.`, ...steps]) {
     $.ui.log(line.trim())
@@ -710,7 +711,7 @@ export async function turnEnd($: EngineInterface, st: SessionState, e: { turnId?
   await dropChoice($, st)
 }
 
-/** /auth <wanted>: an alias, then any message to send once the session runs as it. */
+/** /auth <wanted>: an alias, then any message to send once it has switched in place. */
 export async function authSession($: EngineInterface, st: SessionState, wanted: string): Promise<Said> {
   if (!wanted) return listAccounts($, st)
   await catchUp($, st)
@@ -768,15 +769,16 @@ export async function authSession($: EngineInterface, st: SessionState, wanted: 
         }
       }
       const args = ['--terminal', pane.term, '--session', await $.session.id(), '--config-dir', (await ownConfigDir($)) ?? `${await home($)}/.claude`]
-      const failed = await startHelper($, [...args, '--slot', String(slot.number), '--email', email, ...(then ? ['--then', then] : [])])
+      const failed = await startHelper($, [...args, '--slot', String(slot.number)])
       if (failed === null) {
+        // No context for the model: the session closes, and a note left last would come back answered by a placeholder.
         return {
           text: [
-            `Reopening this session as ${name}: in a moment it closes and comes back in this terminal signed in as ${name} (${email}). If Claude Code asks to copy the conversation to that account, the answer is yes: the copy gets a new session id, and the original stays with ${ownName}.`,
-            `The conversation, files Claude read included, then goes to that account, whose organization's admins may be able to read it.${then ? ` Once it runs, it gets your message: ${then}` : ''}`,
-            `If it doesn't come back, ~/.cache/claude-accounts/reopen.log says why.`,
+            `Reopening this session as ${name}: in a moment it closes, and this terminal opens it again signed in as ${name} (${email}).`,
+            `Claude Code asks there first, and the answers are yours: trust the folder if asked; if it says the session belongs to another account, choose "Copy to ${email} … and continue", then Continue. The copy gets a new session id, and the original stays with ${ownName}.`,
+            `The conversation, files Claude read included, then goes to that account, whose organization's admins may be able to read it.${then ? ` Send your message once it's back: ${then}` : ''}`,
+            `If it doesn't open, ~/.cache/claude-accounts/reopen.log says why.`,
           ].join('\n'),
-          context: [`The person asked to run this session as the Claude account "${name}" with /auth: it is closing now, and reopens signed in as "${name}".`],
         }
       }
       why = `it can't reopen this session by itself: ${failed}`
@@ -843,7 +845,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'auth',
-      description: "Switch this session's Claude account (off: back to the machine's; a message after the alias is sent once it runs as it); alone, list the accounts",
+      description: "Switch this session's Claude account (off: back to the machine's; a message after the alias is sent once it switches in place); alone, list the accounts",
       argumentHint: '[alias [message]|off]',
     })
     await $.command.register({

@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
-"""reopen: runs a Claude Code session as another account, for /auth on a build
-whose model requests a mod can't change (Claude Code ~2.1.347 and later).
+"""reopen: opens a Claude Code session again as another account, for /auth on a
+build whose model requests a mod can't change (Claude Code ~2.1.347 and later).
 
 In the session's own hc terminal it types /exit, then
-`cd <folder> && cswap run <slot> --share-history -- <flags> --resume <id>`, and
-answers what Claude Code asks on the way: folder trust (only for a folder this
-machine's own config trusts), "This session belongs to another account"
-("Copy to <email> … and continue") and its confirmation (Continue). The
-conversation comes back in the same terminal signed in as that account: as a
-copy with a new session id where Claude Code asks for one (the original stays
-with its own), else as the same session. With --then it types a message there
-once it is ready. With --send-only it only types the message, once the session
-is idle (/auth where the switch happens in place).
+`cd <folder> && cswap run <slot> --share-history -- <flags> --resume <id>`,
+which opens the conversation again signed in as that account. What Claude Code
+asks there (folder trust, "This session belongs to another account" and its
+confirmation) is the person's to answer: it stops once Claude Code is open.
+With --send-only it only types a message, once the session is idle (/auth where
+the switch happens in place).
 
 It checks first and answers the mod with one JSON line, {"ok": true} or
 {"error": "..."}, then carries on detached, logging to
 ~/.cache/claude-accounts/reopen.log.
 
-  reopen --terminal T --session ID --config-dir DIR --slot N --email E [--then TEXT]
+  reopen --terminal T --session ID --config-dir DIR --slot N
   reopen --send-only --terminal T --session ID --config-dir DIR --then TEXT
 """
 import argparse
@@ -31,8 +28,6 @@ import sys
 import time
 
 LOG = os.path.expanduser("~/.cache/claude-accounts/reopen.log")
-# The machine's own Claude config: the folders it trusts are the ones a reopened copy may trust.
-MAIN_CONFIG = os.path.expanduser("~/.claude.json")
 # Claude Code runs each Bash tool command through a shell snapshot of this name.
 SNAPSHOT = "/shell-snapshots/snapshot-"
 SHELLS = {"zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh"}
@@ -82,24 +77,6 @@ def kept_flags(argv):
     return out
 
 
-def trusts(config, folder):
-    """Whether a Claude config file trusts this folder: it, or a folder above it."""
-    try:
-        with open(config) as f:
-            projects = json.load(f).get("projects") or {}
-    except (OSError, ValueError, AttributeError):
-        return False
-    path = os.path.abspath(folder)
-    while True:
-        entry = projects.get(path)
-        if isinstance(entry, dict) and entry.get("hasTrustDialogAccepted"):
-            return True
-        parent = os.path.dirname(path)
-        if parent == path:
-            return False
-        path = parent
-
-
 def reopen_command(folder, cswap, slot, flags, name, session):
     """The line typed into the terminal's shell."""
     words = [cswap, "run", slot, "--share-history", "--"] + flags + (["-n", name] if name else []) + ["--resume", session]
@@ -121,41 +98,6 @@ def background_shells(ps_text, pid):
             programs = [c for _, pp, c in rows if pp == p]
             out.append(programs[0] if programs else command)
     return out
-
-
-def cursor_step(lines, is_target):
-    """The key that moves a dialog's selection (the ❯ line) toward the last line
-    `is_target` accepts, or "enter" when it is on it; None when either is missing."""
-    hits = [i for i, line in enumerate(lines) if is_target(line)]
-    if not hits:
-        return None
-    target = hits[-1]
-    marks = [i for i in range(max(0, target - 8), min(len(lines), target + 9)) if lines[i].lstrip().startswith("❯")]
-    if not marks:
-        return None
-    cursor = min(marks, key=lambda i: abs(i - target))
-    if cursor == target:
-        return "enter"
-    return "down" if target > cursor else "up"
-
-
-def rename_command(name):
-    """What gives a copy the session's name back: Claude Code names a copy after
-    its first prompt. None for a session without one."""
-    words = (name or "").split()
-    return "/rename " + " ".join(words) if words else None
-
-
-def is_copy_option(line):
-    return "Copy to" in line
-
-
-def is_continue_option(line):
-    return line.strip().lstrip("❯").strip() == "Continue"
-
-
-def is_trust_option(line):
-    return "Yes, I trust this folder" in line
 
 
 # --- The machine ---------------------------------------------------------------------
@@ -193,11 +135,6 @@ def terminal(term):
     if r.returncode != 0:
         raise Stop("hc can't see terminal %s: %s" % (term, hc_error(r)))
     return json.loads(r.stdout)
-
-
-def screen(term):
-    r = hc("read", term)
-    return r.stdout.splitlines() if r.returncode == 0 else []
 
 
 def foreground(t):
@@ -268,19 +205,6 @@ def send_when_idle(term, text, wait):
     return False
 
 
-def choose(term, is_target):
-    """Moves the dialog's selection to the option and presses Enter."""
-    for _ in range(10):
-        key = cursor_step(screen(term), is_target)
-        if key is None:
-            return False
-        hc("keys", term, key)
-        if key == "enter":
-            return True
-        time.sleep(0.3)
-    return False
-
-
 # --- The work --------------------------------------------------------------------------
 
 def check(a):
@@ -312,65 +236,8 @@ def check(a):
     return found
 
 
-def watch(a, folder, deadline):
-    """Answers the dialogs until the session runs as the account: "copied", or
-    "resumed" where Claude Code asked for no copy."""
-    email = a.email.lower()
-    answered = {"trust": 0, "owner": 0, "confirm": 0}
-    started = False
-    quiet = None
-    while time.time() < deadline:
-        lines = screen(a.terminal)
-        text = "\n".join(lines)
-        low = text.lower()
-        if answered["confirm"] and "Copied to" in text:
-            return "copied"
-        if "Trust this folder?" in text:
-            if not trusts(MAIN_CONFIG, folder):
-                raise Stop("it asks whether to trust %s, which this machine's own config doesn't trust: answer it yourself" % folder)
-            answered["trust"] += 1
-            if answered["trust"] > 3 or not choose(a.terminal, is_trust_option):
-                raise Stop("it couldn't answer the folder trust question")
-            time.sleep(1.5)
-            continue
-        if "This session belongs to another account" in text:
-            if email not in low:
-                raise Stop("Claude Code there is signed in as another account than %s" % a.email)
-            answered["owner"] += 1
-            if answered["owner"] > 3 or not choose(a.terminal, is_copy_option):
-                raise Stop("it couldn't choose \"Copy to … and continue\"")
-            time.sleep(1.5)
-            continue
-        if "Copy this session to" in text:
-            if email not in low:
-                raise Stop("Claude Code offers to copy the session to another account than %s" % a.email)
-            answered["confirm"] += 1
-            if answered["confirm"] > 3 or not choose(a.terminal, is_continue_option):
-                raise Stop("it couldn't confirm the copy")
-            time.sleep(1.5)
-            continue
-        t = terminal(a.terminal)
-        _, _, program = foreground(t)
-        if program in SHELLS or not program:
-            if started:
-                raise Stop("Claude Code ended in the terminal before the session came back (its screen says why)")
-        else:
-            started = True
-            state = (t.get("status") or {}).get("state")
-            # Quiet with nothing left to answer: the copy runs (its "Copied to"
-            # line gone by), or Claude Code resumed the session itself.
-            if state in ("done", "idle") and (answered["confirm"] or not answered["owner"]):
-                quiet = quiet or time.time()
-                if time.time() - quiet > 8:
-                    return "copied" if answered["confirm"] else "resumed"
-            else:
-                quiet = None
-        time.sleep(0.5)
-    raise Stop("it timed out waiting for the session to come back")
-
-
 def reopen(a, found):
-    log(a.session, "reopening as %s in %s" % (a.email, a.terminal))
+    log(a.session, "reopening as cswap's account %s in %s" % (a.slot, a.terminal))
     time.sleep(1.0)
     if not send_when_idle(a.terminal, "/exit", 120):
         raise Stop("the session never went idle, so it wasn't closed")
@@ -394,20 +261,17 @@ def reopen(a, found):
     log(a.session, "typing: %s" % command)
     if hc("send", a.terminal, command).returncode != 0:
         raise Stop("hc couldn't type the reopen command")
-    how = watch(a, folder, time.time() + 240)
-    log(a.session, "it runs as %s (%s)" % (a.email, "copied, with a new session id" if how == "copied" else "the same session, resumed"))
-    rename = rename_command(rec.get("name")) if how == "copied" else None
-    if rename:
-        if send_when_idle(a.terminal, rename, 60):
-            log(a.session, "gave the copy its name back")
-            time.sleep(1.0)
-        else:
-            log(a.session, "the copy never went idle, so it keeps the name Claude Code gave it")
-    if a.then:
-        if send_when_idle(a.terminal, a.then, 120):
-            log(a.session, "sent the message")
-        else:
-            log(a.session, "it never went idle, so the message wasn't sent")
+    # hc names the claude process itself, cswap's child, as the terminal's foreground.
+    end = time.time() + 60
+    while time.time() < end:
+        fg, _, program = foreground(terminal(a.terminal))
+        if fg != found["pid"] and program.startswith("claude"):
+            log(a.session, "Claude Code is open again; what it asks there is the person's to answer")
+            if a.then:
+                log(a.session, "the message wasn't sent: send it once the session is back")
+            return
+        time.sleep(0.5)
+    raise Stop("Claude Code didn't start in the terminal (its screen says why)")
 
 
 def detach():
@@ -429,14 +293,14 @@ def main():
     p.add_argument("--session", required=True)
     p.add_argument("--config-dir", required=True)
     p.add_argument("--slot")
-    p.add_argument("--email")
+    p.add_argument("--email", help=argparse.SUPPRESS)  # older copies of the mod pass it
     p.add_argument("--then")
     p.add_argument("--send-only", action="store_true")
     a = p.parse_args()
     if a.send_only and not a.then:
         p.error("--send-only needs --then")
-    if not a.send_only and not (a.slot and a.email):
-        p.error("reopening needs --slot and --email")
+    if not a.send_only and not a.slot:
+        p.error("reopening needs --slot")
     try:
         found = check(a)
     except Stop as err:
