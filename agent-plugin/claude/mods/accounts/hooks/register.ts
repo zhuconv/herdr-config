@@ -13,9 +13,10 @@
 //   requests carry the token of the login cswap (claude-swap) keeps for the
 //   account (see "/auth: one session" below). That needs a build of Claude Code
 //   whose model requests pass a mod's http.fetch hook, and from about 2.1.347
-//   none does: there /auth says so and gives the command that reopens a copy of
-//   this conversation signed in as that account (`cswap run`), instead of
-//   claiming a switch that never happens.
+//   none does. There /auth reopens the session instead: in its hc terminal,
+//   ./reopen closes it and runs `cswap run`, which brings the conversation back
+//   signed in as that account, as a copy where Claude Code asks for one.
+//   /auth <alias> <message> then sends the message there.
 // - /auth-all <alias> switches this machine's Claude login to that account with
 //   cswap, and every session on it follows. A login cswap hasn't saved yet is
 //   saved first: a switch would otherwise write over it. For an account with no
@@ -204,7 +205,7 @@ export function listing(accounts: Entry[], saved: Saved[], live: Live | null, bl
   }
   lines.push(
     blind
-      ? "/auth <alias> gives the command that reopens a copy of this conversation as that account (this build of Claude Code can't switch a running session); /auth-all <alias> switches the whole machine."
+      ? "/auth <alias> reopens this conversation signed in as that account (this build of Claude Code can't switch a running session in place); /auth-all <alias> switches the whole machine."
       : '/auth <alias> switches this session to that account; /auth-all <alias> switches the whole machine.',
   )
   return lines.join('\n')
@@ -233,6 +234,7 @@ async function ownLoginNote($: EngineInterface, accounts: Entry[], machine: Live
 
 /** /auth or /auth-all alone: the accounts, and what this session runs as. */
 async function listAccounts($: EngineInterface, st: SessionState | undefined): Promise<Said> {
+  if (st) await catchUp($, st)
   const accounts = await table($)
   const live = await machineAccount($)
   const saved = await savedAccounts($)
@@ -336,20 +338,30 @@ export async function authAll($: EngineInterface, wanted: string, st?: SessionSt
 //
 // A build of Claude Code whose model requests don't pass a mod's http.fetch hook
 // can't do this at all, and from about 2.1.347 none does: cc-plugin-sec-default
-// keeps the engine's model requests from user-tier mods, and skips this mod's
-// classic.Stop as well. The end of a main-loop turn whose start this module saw,
-// that made model requests (it has usage) the hook never saw, marks the build
-// blind: for this process, and in $.store by its version, so /auth in any later
-// session on that version refuses at once. A turn that ended on an API error
-// proves less (nothing may have been sent): it marks this process only. Either
-// drops a choice made before, and the session says so. On a blind build /auth
-// gives what does work for one session: /exit, then `cswap run <slot>
+// keeps the engine's model requests from user-tier mods. It skips their
+// classic.Stop hooks too, and tells the model each time, so this mod has none:
+// every build it runs on has turn events. The end of a main-loop turn whose
+// start this module saw, that made model requests (it has usage) the hook never
+// saw, marks the build blind: for this process, and by its version in $.store
+// and in ~/.cache/claude-accounts/blind/<version>, which sessions with a config
+// folder of their own read too (`cswap run` ones, a reopened copy), so /auth in
+// any later session on that version knows at once. A turn that ended on an API
+// error proves less (nothing may have been sent): it marks this process only.
+// Either drops a choice made before, and the session says so.
+//
+// What does work for one session on a blind build: /exit, then `cswap run <slot>
 // --share-history -- --resume <id>` reopens the conversation in cswap's profile
 // for that account, signed in as it, with its history shared with ~/.claude so
-// --resume finds it. Claude Code binds a session to the account it began on, so
-// it asks there whether to copy the conversation to this account: the copy, a
-// new session id, runs as it, and the original stays with its own. That profile
-// keeps its own list of trusted folders, so it may ask that first.
+// --resume finds it. Where Claude Code binds the session to the account it
+// began on, it asks there whether to copy the conversation to this account: the
+// copy, a new session id, runs as it, and the original stays with its own.
+// Where it doesn't (seen reopening a copy back on the account it came from),
+// the session itself resumes, without its earlier thinking. That profile keeps
+// its own list of trusted folders, so it may ask that first. In an hc
+// terminal, /auth has ./reopen do all of it, the person's /auth being their
+// answer to Claude Code's question; it refuses while a turn or an agent is at
+// work, and ./reopen while a background command runs, which closing would end.
+// Anywhere else /auth gives the steps.
 
 /** The account /auth runs a session as. */
 export type Chosen = { alias: string; email: string; org: string | null }
@@ -372,15 +384,20 @@ const SIGNIN = '~/.claude/mods/accounts/signin'
 
 const chosenKey = (id: string) => `session:${id}`
 
-/** Asks ./token for the account's token; `refresh` after the API refused the last one. */
-async function askToken($: EngineInterface, c: Chosen, refresh: boolean): Promise<Answer> {
+/** The mod's folder, where its scripts are. */
+async function modRoot($: EngineInterface): Promise<string> {
   let root = ''
   try {
     root = $.plugin.root
   } catch {
     // An older build: where install.sh puts the mod.
   }
-  root ||= `${await home($)}/.claude/mods/accounts`
+  return root || `${await home($)}/.claude/mods/accounts`
+}
+
+/** Asks ./token for the account's token; `refresh` after the API refused the last one. */
+async function askToken($: EngineInterface, c: Chosen, refresh: boolean): Promise<Answer> {
+  const root = await modRoot($)
   const argv = [...UNSET, 'python3', `${root}/token`, c.email, ...(c.org ? [c.org] : []), ...(refresh ? ['--refresh'] : [])]
   const r = await $.process.run(argv, { timeoutMs: 30_000 })
   try {
@@ -489,12 +506,84 @@ async function buildVersion($: EngineInterface): Promise<string | null> {
 }
 
 export const blindKey = (version: string) => `blind:${version}`
+/** The file under $HOME that marks a build blind for every session on this
+ *  machine: $.store is kept per config folder, and a `cswap run` session,
+ *  a reopened copy included, has a folder and a store of its own. */
+export const blindFile = (version: string) => `.cache/claude-accounts/blind/${version.replace(/[^\w.+-]/g, '_')}`
+
+/** Marks the build in the machine's file. */
+async function markFile($: EngineInterface, version: string) {
+  try {
+    await $.fs.write(`${await home($)}/${blindFile(version)}`, `Claude Code ${version}: its model requests skip a mod's http.fetch hook (the accounts mod found it).\n`)
+  } catch {
+    // Each session with another config folder finds out again.
+  }
+}
+
+/** Whether this build is known to skip the hook: marked in the machine's file,
+ *  or in this config folder's $.store, which a mark from before the file was
+ *  kept in alone (it goes to the file now). */
+async function knownBlind($: EngineInterface, version: string): Promise<boolean> {
+  try {
+    await $.fs.read(`${await home($)}/${blindFile(version)}`)
+    return true
+  } catch {
+    // Not marked there.
+  }
+  if ((await $.store.get(blindKey(version))) !== true) return false
+  await markFile($, version)
+  return true
+}
 
 /** A word for a POSIX shell, quoted when it needs to be. */
 const quoted = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
 
-/** What does work for one session on a blind build: reopening the conversation
- *  in cswap's profile for the account, signed in as it. */
+/** The folder this session was started in: where its reopened copy starts too.
+ *  The session's own cwd moves with its shell; PWD is where it was launched. */
+async function launchDir($: EngineInterface): Promise<string> {
+  const pwd = await $.env.get('PWD')
+  if (pwd) return pwd
+  try {
+    return await $.session.cwd()
+  } catch {
+    return ''
+  }
+}
+
+/** The hc terminal this session runs in, where /auth can reopen it by itself; else why not. */
+async function paneOf($: EngineInterface): Promise<{ term: string } | { why: string }> {
+  // A background session's HC_TERMINAL_ID is the daemon's, not a terminal of its own.
+  if (await $.env.get('CLAUDE_JOB_DIR')) return { why: 'a background session has no terminal of its own' }
+  const term = await $.env.get('HC_TERMINAL_ID')
+  return term ? { term } : { why: "this session doesn't run in an hc terminal" }
+}
+
+/** The agents of this session at work now, which closing it would end. */
+async function busyAgents($: EngineInterface): Promise<string[]> {
+  try {
+    const list = await $.agent.list()
+    return list.filter(a => a.status === 'pending' || a.status === 'running' || a.status === 'waiting').map(a => a.description || a.type)
+  } catch {
+    return []
+  }
+}
+
+/** Starts ./reopen, which checks, answers one JSON line and carries on by
+ *  itself. Null when it started; else why not. */
+async function startHelper($: EngineInterface, args: string[]): Promise<string | null> {
+  const r = await $.process.run([...UNSET, 'python3', `${await modRoot($)}/reopen`, ...args], { timeoutMs: 30_000 })
+  try {
+    const a = JSON.parse(r.stdout.trim().split('\n').pop() ?? '') as { ok?: boolean; error?: string }
+    if (a.ok) return null
+    if (a.error) return a.error
+  } catch {
+    // Said below.
+  }
+  return (r.stderr.trim().split('\n').pop() || `./reopen ended with ${r.exitCode}`).slice(0, 300)
+}
+
+/** What does work for one session on a blind build, by hand: reopening the
+ *  conversation in cswap's profile for the account, signed in as it. */
 export async function reopenSteps($: EngineInterface, alias: string, email: string, org: string | null): Promise<string[]> {
   let slot = email
   try {
@@ -504,21 +593,16 @@ export async function reopenSteps($: EngineInterface, alias: string, email: stri
     // cswap takes the email as well.
   }
   let id = ''
-  let cwd = ''
   try {
     id = await $.session.id()
   } catch {
     // An older build: the person picks the session.
   }
-  try {
-    cwd = await $.session.cwd()
-  } catch {
-    // An older build: run it where the session ran.
-  }
+  const cwd = await launchDir($)
   return [
     `To run this conversation alone as ${alias}: /exit, then run this in a terminal on this machine:`,
     `  ${cwd ? `cd ${quoted(cwd)} && ` : ''}cswap run ${quoted(slot)} --share-history -- --resume${id ? ` ${id}` : ''}`,
-    `It opens signed in as ${alias}: trust the folder if asked, then choose "Copy to ${email} … and continue" and Continue. The copy runs as ${alias}; the original stays as it was. /auth-all ${alias} switches the whole machine instead.`,
+    `It opens signed in as ${alias}: trust the folder if asked. If it says the session belongs to another account, choose "Copy to ${email} … and continue", then Continue: the copy runs as ${alias}, and the original stays as it was. /auth-all ${alias} switches the whole machine instead.`,
   ]
 }
 
@@ -546,7 +630,8 @@ async function elsewhere($: EngineInterface): Promise<boolean> {
   return !!base && !/^https:\/\/api\.anthropic\.com\/?$/.test(base)
 }
 
-/** Marks this build blind: for this process, and with `keep` in $.store for its version. */
+/** Marks this build blind: for this process, and with `keep` for its version,
+ *  in $.store and in the machine's file. */
 async function markBlind($: EngineInterface, st: SessionState, keep: boolean) {
   st.blind = true
   if (!keep) return
@@ -555,7 +640,19 @@ async function markBlind($: EngineInterface, st: SessionState, keep: boolean) {
   try {
     await $.store.set(blindKey(version), true)
   } catch {
-    // This process knows; a later session finds out again.
+    // The file says it.
+  }
+  await markFile($, version)
+}
+
+/** Takes up a mark another session made since this one started. */
+async function catchUp($: EngineInterface, st: SessionState) {
+  if (st.blind) return
+  const version = await buildVersion($)
+  try {
+    if (version && (await knownBlind($, version))) st.blind = true
+  } catch {
+    // This session judges for itself.
   }
 }
 
@@ -571,11 +668,14 @@ async function dropChoice($: EngineInterface, st: SessionState) {
     return
   }
   const name = await ownName($)
-  const steps = await reopenSteps($, c.alias, c.email, c.org)
+  const steps =
+    'term' in (await paneOf($))
+      ? [`/auth ${c.alias} again reopens this conversation as ${c.alias}: it closes and comes back in this terminal signed in as ${c.alias}.`]
+      : await reopenSteps($, c.alias, c.email, c.org)
   for (const line of [`/auth ${c.alias} didn't take: this build of Claude Code no longer lets a mod change its model requests, so this session kept running as ${name}. /auth ${c.alias} is off now.`, ...steps]) {
     $.ui.log(line.trim())
   }
-  $.ui.toast(`/auth ${c.alias} didn't take: this session runs as ${name}. The lines in the transcript say how to reopen it as ${c.alias}.`, { timeoutMs: 15_000 })
+  $.ui.toast(`/auth ${c.alias} didn't take: this session runs as ${name}. The lines in the transcript say how to run it as ${c.alias}.`, { timeoutMs: 15_000 })
 }
 
 /** At session start: the account kept for this session id, if any, and whether
@@ -586,8 +686,7 @@ export async function sessionStart($: EngineInterface, st: SessionState) {
     typeof kept?.alias === 'string' && typeof kept.email === 'string'
       ? { alias: kept.alias, email: kept.email, org: typeof kept.org === 'string' ? kept.org : null }
       : null
-  const version = await buildVersion($)
-  if (version && (await $.store.get(blindKey(version))) === true) st.blind = true
+  await catchUp($, st)
   if (st.blind && st.chosen) await dropChoice($, st)
   show($, st)
 }
@@ -611,15 +710,19 @@ export async function turnEnd($: EngineInterface, st: SessionState, e: { turnId?
   await dropChoice($, st)
 }
 
-/** /auth <wanted>. */
+/** /auth <wanted>: an alias, then any message to send once the session runs as it. */
 export async function authSession($: EngineInterface, st: SessionState, wanted: string): Promise<Said> {
   if (!wanted) return listAccounts($, st)
+  await catchUp($, st)
+  const words = wanted.match(/^(\S+)\s*([\s\S]*)$/)
+  const alias = words?.[1] ?? wanted
+  const then = (words?.[2] ?? '').trim()
   const accounts = await table($)
   const own = await sessionAccount($)
   st.ownSeen = { at: Date.now(), login: own }
   const ownName = own ? (aliasOf(accounts, own) ?? own.email) : 'no login'
   const base = (await ownConfigDir($)) ? 'its own login' : "the machine's login"
-  if (/^(off|-)$/i.test(wanted)) {
+  if (/^(off|-)$/i.test(alias)) {
     if (!st.chosen) return { text: `This session already runs on ${base} (${ownName}).` }
     const was = st.chosen.alias
     await choose($, st, null)
@@ -629,15 +732,15 @@ export async function authSession($: EngineInterface, st: SessionState, wanted: 
     }
   }
 
-  const lower = wanted.toLowerCase()
+  const lower = alias.toLowerCase()
   const entry = accounts.find(a => a.alias.toLowerCase() === lower) ?? null
   const saved = await savedAccounts($)
   const slot = entry?.email ? savedFor(saved, entry.email, entry.org) : (saved.find(s => s.alias?.toLowerCase() === lower) ?? null)
   if (!entry && !slot) {
     const known = accounts.map(a => a.alias).join(', ') || `none: write ~/${TABLE}`
-    return { text: `/auth: no account "${wanted}". Accounts: ${known}.` }
+    return { text: `/auth: no account "${alias}". Accounts: ${known}.` }
   }
-  const name = entry?.alias ?? wanted
+  const name = entry?.alias ?? alias
   const email = (entry?.email ?? slot?.email ?? '').toLowerCase()
   if (!email || !slot) {
     return { text: `${name} isn't signed in on this machine yet. To sign it in, run ${SIGNIN} ${name} in a terminal on this machine, then /auth ${name} again.` }
@@ -649,15 +752,38 @@ export async function authSession($: EngineInterface, st: SessionState, wanted: 
   const c: Chosen = { alias: name, email, org: entry?.org ?? slot.organizationUuid?.toLowerCase() ?? null }
   const isOwn = same(own, { email: c.email, org: c.org })
   if (st.blind) {
-    // This build's model requests skip the hook: say what does work, and keep nothing.
+    // This build's model requests skip the hook: the session runs as another
+    // account only reopened signed in as it. Nothing is kept.
     if (isOwn) return { text: `This session already runs as ${name} (${email}).` }
     const version = await buildVersion($)
+    const cant = `/auth ${name} can't switch a running session in this build of Claude Code${version ? ` (${version})` : ''}: its model requests no longer pass a mod's hooks.`
+    const pane = await paneOf($)
+    let why = 'why' in pane ? pane.why : ''
+    if ('term' in pane) {
+      if (st.started.size) return { text: `This session is in the middle of a turn: /auth ${name} again once it ends (Esc stops it).` }
+      const agents = await busyAgents($)
+      if (agents.length) {
+        return {
+          text: `${agents.length === 1 ? 'An agent is' : `${agents.length} agents are`} still at work in this session (${agents.slice(0, 3).join('; ')}), and reopening it as ${name} would end ${agents.length === 1 ? 'it' : 'them'}: /auth ${name} again once they're done, or stop them first.`,
+        }
+      }
+      const args = ['--terminal', pane.term, '--session', await $.session.id(), '--config-dir', (await ownConfigDir($)) ?? `${await home($)}/.claude`]
+      const failed = await startHelper($, [...args, '--slot', String(slot.number), '--email', email, ...(then ? ['--then', then] : [])])
+      if (failed === null) {
+        return {
+          text: [
+            `Reopening this session as ${name}: in a moment it closes and comes back in this terminal signed in as ${name} (${email}). If Claude Code asks to copy the conversation to that account, the answer is yes: the copy gets a new session id, and the original stays with ${ownName}.`,
+            `The conversation, files Claude read included, then goes to that account, whose organization's admins may be able to read it.${then ? ` Once it runs, it gets your message: ${then}` : ''}`,
+            `If it doesn't come back, ~/.cache/claude-accounts/reopen.log says why.`,
+          ].join('\n'),
+          context: [`The person asked to run this session as the Claude account "${name}" with /auth: it is closing now, and reopens signed in as "${name}".`],
+        }
+      }
+      why = `it can't reopen this session by itself: ${failed}`
+    }
     return {
-      text: [
-        `/auth ${name} can't switch a running session in this build of Claude Code${version ? ` (${version})` : ''}: its model requests no longer pass a mod's hooks, so they would stay on ${ownName}.`,
-        ...(await reopenSteps($, name, email, c.org)),
-      ].join('\n'),
-      context: [`The person asked to switch this session's Claude account to "${name}" with /auth, which this build of Claude Code can't do; the session stays on "${ownName}".`],
+      text: [cant, `${why[0]?.toUpperCase() ?? ''}${why.slice(1)}, so by hand:`, ...(await reopenSteps($, name, email, c.org))].join('\n'),
+      context: [`The person asked to switch this session's Claude account to "${name}" with /auth, which this build of Claude Code can't do in place; the session stays on "${ownName}".`],
     }
   }
   // Asked now, so a token that can't be had is said here, not at the next request.
@@ -667,10 +793,22 @@ export async function authSession($: EngineInterface, st: SessionState, wanted: 
   if (first?.token) keep(st, c, first.token, first.expiresAt)
   const machine = await machineAccount($)
   const machineName = machine ? (aliasOf(accounts, machine) ?? machine.email) : 'no login'
-  return {
-    text: isOwn
+  const lines = [
+    isOwn
       ? `This session stays on ${name} (${email}) from now on, even when the machine switches. /auth off makes it follow ${base} again.`
       : `This session now runs as ${name} (${email}); the machine and its other sessions stay on ${machineName}. /auth off puts it back.`,
+  ]
+  if (then) {
+    // The message goes in as the person's own next one, once this command's answer is shown.
+    const pane = await paneOf($)
+    const failed =
+      'term' in pane
+        ? await startHelper($, ['--send-only', '--terminal', pane.term, '--session', await $.session.id(), '--config-dir', (await ownConfigDir($)) ?? `${await home($)}/.claude`, '--then', then])
+        : pane.why
+    lines.push(failed === null ? `Then it gets your message: ${then}` : `Your message wasn't sent (${failed}): send it yourself.`)
+  }
+  return {
+    text: lines.join('\n'),
     context: [`The person switched this session's Claude account to "${name}" with /auth. The machine and its other sessions stay on "${machineName}".`],
   }
 }
@@ -697,15 +835,6 @@ export async function sessionFetch($: EngineInterface, st: SessionState, e: Args
   return r
 }
 
-/** classic.Stop, where a build still runs it for this mod: a turn whose model
- *  requests never passed the hook means this build can't run one session as
- *  another account. It hears no turn's start, so it marks this process alone. */
-export async function sessionStop($: EngineInterface, st: SessionState) {
-  if (!st.chosen || st.seen || (await elsewhere($))) return
-  await markBlind($, st, false)
-  await dropChoice($, st)
-}
-
 // --- Hooks -------------------------------------------------------------------
 
 export const register: Register = on => {
@@ -714,8 +843,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'auth',
-      description: "Switch this session's Claude account (off: back to the machine's); alone, list the accounts",
-      argumentHint: '[alias|off]',
+      description: "Switch this session's Claude account (off: back to the machine's; a message after the alias is sent once it runs as it); alone, list the accounts",
+      argumentHint: '[alias [message]|off]',
     })
     await $.command.register({
       name: 'auth-all',
@@ -749,15 +878,6 @@ export const register: Register = on => {
   // Each model request the engine sends, once per send: with /auth on, it
   // carries that account's token in place of the session's own.
   on('http.fetch', ($, e, next) => sessionFetch($, mine, e, next))
-
-  on('classic.Stop', async ($, e, next) => {
-    try {
-      await sessionStop($, mine)
-    } catch {
-      // Nothing to undo.
-    }
-    return next(e)
-  })
 
   // Whether this build's model requests pass the hook at all: judged at the end
   // of each main-loop turn. A build too old for these events skips them.

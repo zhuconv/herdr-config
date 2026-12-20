@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""reopen: runs a Claude Code session as another account, for /auth on a build
+whose model requests a mod can't change (Claude Code ~2.1.347 and later).
+
+In the session's own hc terminal it types /exit, then
+`cd <folder> && cswap run <slot> --share-history -- <flags> --resume <id>`, and
+answers what Claude Code asks on the way: folder trust (only for a folder this
+machine's own config trusts), "This session belongs to another account"
+("Copy to <email> … and continue") and its confirmation (Continue). The
+conversation comes back in the same terminal signed in as that account: as a
+copy with a new session id where Claude Code asks for one (the original stays
+with its own), else as the same session. With --then it types a message there
+once it is ready. With --send-only it only types the message, once the session
+is idle (/auth where the switch happens in place).
+
+It checks first and answers the mod with one JSON line, {"ok": true} or
+{"error": "..."}, then carries on detached, logging to
+~/.cache/claude-accounts/reopen.log.
+
+  reopen --terminal T --session ID --config-dir DIR --slot N --email E [--then TEXT]
+  reopen --send-only --terminal T --session ID --config-dir DIR --then TEXT
+"""
+import argparse
+import glob
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+LOG = os.path.expanduser("~/.cache/claude-accounts/reopen.log")
+# The machine's own Claude config: the folders it trusts are the ones a reopened copy may trust.
+MAIN_CONFIG = os.path.expanduser("~/.claude.json")
+# Claude Code runs each Bash tool command through a shell snapshot of this name.
+SNAPSHOT = "/shell-snapshots/snapshot-"
+SHELLS = {"zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh"}
+
+# The flags of the session's own command line that its reopened copy keeps:
+# these with a value...
+VALUE_FLAGS = {
+    "--permission-mode", "--model", "--settings", "--plugin-dir", "--add-dir", "--effort",
+    "--agent", "--mcp-config", "--append-system-prompt", "--system-prompt", "--fallback-model",
+    "--setting-sources", "--allowedTools", "--allowed-tools", "--disallowedTools",
+    "--disallowed-tools", "--permission-prompt-tool",
+}
+# ...and these without one. The prompt it started with, its resume, its name
+# (given again from the session's record) and anything else are left out.
+BOOL_FLAGS = {
+    "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--verbose",
+    "--chrome", "--no-chrome", "--ide", "--strict-mcp-config", "--disable-slash-commands",
+}
+# Left out together with the value that follows them.
+DROPPED_VALUE_FLAGS = {"--resume", "-r", "--session-id", "--name", "-n", "--debug-file", "--from-pr"}
+
+
+class Stop(Exception):
+    """Ends the work, with what to tell the person."""
+
+
+# --- What it decides, from what it reads ---------------------------------------------
+
+def kept_flags(argv):
+    """The flags of a claude command line that a reopened copy keeps, in their order."""
+    out = []
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        name, eq, _ = arg.partition("=")
+        if name in VALUE_FLAGS:
+            if eq:
+                out.append(arg)
+            elif i + 1 < len(argv):
+                out += [arg, argv[i + 1]]
+                i += 1
+        elif arg in BOOL_FLAGS:
+            out.append(arg)
+        elif name in DROPPED_VALUE_FLAGS and not eq and i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+            i += 1
+        i += 1
+    return out
+
+
+def trusts(config, folder):
+    """Whether a Claude config file trusts this folder: it, or a folder above it."""
+    try:
+        with open(config) as f:
+            projects = json.load(f).get("projects") or {}
+    except (OSError, ValueError, AttributeError):
+        return False
+    path = os.path.abspath(folder)
+    while True:
+        entry = projects.get(path)
+        if isinstance(entry, dict) and entry.get("hasTrustDialogAccepted"):
+            return True
+        parent = os.path.dirname(path)
+        if parent == path:
+            return False
+        path = parent
+
+
+def reopen_command(folder, cswap, slot, flags, name, session):
+    """The line typed into the terminal's shell."""
+    words = [cswap, "run", slot, "--share-history", "--"] + flags + (["-n", name] if name else []) + ["--resume", session]
+    return "cd %s && %s" % (shlex.quote(folder), " ".join(shlex.quote(w) for w in words))
+
+
+def background_shells(ps_text, pid):
+    """What a session still runs in the background, from `ps -axo pid=,ppid=,command=`:
+    its Bash tool shells (each a child started through a shell snapshot), each as
+    the program it runs."""
+    rows = []
+    for line in ps_text.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows.append((int(parts[0]), int(parts[1]), parts[2]))
+    out = []
+    for p, parent, command in rows:
+        if parent == pid and SNAPSHOT in command:
+            programs = [c for _, pp, c in rows if pp == p]
+            out.append(programs[0] if programs else command)
+    return out
+
+
+def cursor_step(lines, is_target):
+    """The key that moves a dialog's selection (the ❯ line) toward the last line
+    `is_target` accepts, or "enter" when it is on it; None when either is missing."""
+    hits = [i for i, line in enumerate(lines) if is_target(line)]
+    if not hits:
+        return None
+    target = hits[-1]
+    marks = [i for i in range(max(0, target - 8), min(len(lines), target + 9)) if lines[i].lstrip().startswith("❯")]
+    if not marks:
+        return None
+    cursor = min(marks, key=lambda i: abs(i - target))
+    if cursor == target:
+        return "enter"
+    return "down" if target > cursor else "up"
+
+
+def is_copy_option(line):
+    return "Copy to" in line
+
+
+def is_continue_option(line):
+    return line.strip().lstrip("❯").strip() == "Continue"
+
+
+def is_trust_option(line):
+    return "Yes, I trust this folder" in line
+
+
+# --- The machine ---------------------------------------------------------------------
+
+def log(session, text):
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "a") as f:
+            f.write("%s %s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), session[:8], text))
+    except OSError:
+        pass
+
+
+def hc(*args, timeout=30):
+    env = dict(os.environ)
+    # Else hc send wraps the text as a message from this terminal, and a slash command isn't run.
+    env.pop("HC_TERMINAL_ID", None)
+    try:
+        return subprocess.run(["hc"] + list(args), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return subprocess.CompletedProcess(["hc"] + list(args), 1, "", str(err))
+
+
+def hc_error(r):
+    text = (r.stderr or r.stdout).strip()
+    try:
+        return json.loads(text)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        return text[:200]
+
+
+def terminal(term):
+    r = hc("get", term, "--json")
+    if r.returncode != 0:
+        raise Stop("hc can't see terminal %s: %s" % (term, hc_error(r)))
+    return json.loads(r.stdout)
+
+
+def screen(term):
+    r = hc("read", term)
+    return r.stdout.splitlines() if r.returncode == 0 else []
+
+
+def foreground(t):
+    fg = t.get("foreground") or {}
+    argv = fg.get("argv") or []
+    return fg.get("pid"), argv, os.path.basename(argv[0]).lstrip("-") if argv else ""
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def ancestors(pid):
+    out = []
+    for _ in range(12):
+        r = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], stdout=subprocess.PIPE, universal_newlines=True)
+        try:
+            pid = int(r.stdout.strip())
+        except ValueError:
+            break
+        if pid <= 1:
+            break
+        out.append(pid)
+    return out
+
+
+def session_record(config_dirs, session):
+    """Claude Code's record of this session's running process: <config>/sessions/<pid>.json."""
+    for d in config_dirs:
+        for path in glob.glob(os.path.join(d, "sessions", "*.json")):
+            try:
+                with open(path) as f:
+                    rec = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(rec, dict) and rec.get("sessionId") == session and alive(rec.get("pid")):
+                return rec
+    return None
+
+
+def find_cswap():
+    for c in (shutil.which("cswap"), os.path.expanduser("~/.local/bin/cswap")):
+        if c and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def send_when_idle(term, text, wait):
+    """Types text and Enter once the terminal's program is idle; False if it never was."""
+    end = time.time() + wait
+    while time.time() < end:
+        if hc("send", "--if", "idle", term, text).returncode == 0:
+            return True
+        time.sleep(2)
+    return False
+
+
+def choose(term, is_target):
+    """Moves the dialog's selection to the option and presses Enter."""
+    for _ in range(10):
+        key = cursor_step(screen(term), is_target)
+        if key is None:
+            return False
+        hc("keys", term, key)
+        if key == "enter":
+            return True
+        time.sleep(0.3)
+    return False
+
+
+# --- The work --------------------------------------------------------------------------
+
+def check(a):
+    """Everything it can check before the session closes: the session, as hc and Claude Code see it."""
+    if not shutil.which("hc"):
+        raise Stop("hc isn't installed here")
+    t = terminal(a.terminal)
+    rec = session_record([a.config_dir, os.path.expanduser("~/.claude")], a.session)
+    if not rec:
+        raise Stop("Claude Code lists no running process for this session")
+    if rec.get("kind") not in (None, "interactive"):
+        raise Stop("it is a %s session, not one in a terminal of its own" % rec.get("kind"))
+    pid = int(rec["pid"])
+    fg, _, _ = foreground(t)
+    if fg != pid and fg not in ancestors(pid):
+        raise Stop("terminal %s doesn't run this session" % a.terminal)
+    found = {"pid": pid, "record": rec, "terminal": t}
+    if a.send_only:
+        return found
+    ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], stdout=subprocess.PIPE, universal_newlines=True).stdout
+    shells = background_shells(ps, pid)
+    if shells:
+        listed = "; ".join(s[:80] for s in shells[:3])
+        raise Stop("it still runs %s in the background (%s), which reopening would stop: wait for it or stop it, then /auth again"
+                   % ("a command" if len(shells) == 1 else "%d commands" % len(shells), listed))
+    found["cswap"] = find_cswap()
+    if not found["cswap"]:
+        raise Stop("cswap isn't installed here")
+    return found
+
+
+def watch(a, folder, deadline):
+    """Answers the dialogs until the session runs as the account: "copied", or
+    "resumed" where Claude Code asked for no copy."""
+    email = a.email.lower()
+    answered = {"trust": 0, "owner": 0, "confirm": 0}
+    started = False
+    quiet = None
+    while time.time() < deadline:
+        lines = screen(a.terminal)
+        text = "\n".join(lines)
+        low = text.lower()
+        if answered["confirm"] and "Copied to" in text:
+            return "copied"
+        if "Trust this folder?" in text:
+            if not trusts(MAIN_CONFIG, folder):
+                raise Stop("it asks whether to trust %s, which this machine's own config doesn't trust: answer it yourself" % folder)
+            answered["trust"] += 1
+            if answered["trust"] > 3 or not choose(a.terminal, is_trust_option):
+                raise Stop("it couldn't answer the folder trust question")
+            time.sleep(1.5)
+            continue
+        if "This session belongs to another account" in text:
+            if email not in low:
+                raise Stop("Claude Code there is signed in as another account than %s" % a.email)
+            answered["owner"] += 1
+            if answered["owner"] > 3 or not choose(a.terminal, is_copy_option):
+                raise Stop("it couldn't choose \"Copy to … and continue\"")
+            time.sleep(1.5)
+            continue
+        if "Copy this session to" in text:
+            if email not in low:
+                raise Stop("Claude Code offers to copy the session to another account than %s" % a.email)
+            answered["confirm"] += 1
+            if answered["confirm"] > 3 or not choose(a.terminal, is_continue_option):
+                raise Stop("it couldn't confirm the copy")
+            time.sleep(1.5)
+            continue
+        t = terminal(a.terminal)
+        _, _, program = foreground(t)
+        if program in SHELLS or not program:
+            if started:
+                raise Stop("Claude Code ended in the terminal before the session came back (its screen says why)")
+        else:
+            started = True
+            state = (t.get("status") or {}).get("state")
+            # Quiet with nothing left to answer: the copy runs (its "Copied to"
+            # line gone by), or Claude Code resumed the session itself.
+            if state in ("done", "idle") and (answered["confirm"] or not answered["owner"]):
+                quiet = quiet or time.time()
+                if time.time() - quiet > 8:
+                    return "copied" if answered["confirm"] else "resumed"
+            else:
+                quiet = None
+        time.sleep(0.5)
+    raise Stop("it timed out waiting for the session to come back")
+
+
+def reopen(a, found):
+    log(a.session, "reopening as %s in %s" % (a.email, a.terminal))
+    time.sleep(1.0)
+    if not send_when_idle(a.terminal, "/exit", 120):
+        raise Stop("the session never went idle, so it wasn't closed")
+    end = time.time() + 30
+    while alive(found["pid"]) and time.time() < end:
+        time.sleep(0.3)
+    if alive(found["pid"]):
+        raise Stop("the session didn't exit after /exit (it may be asking something)")
+    end = time.time() + 10
+    while time.time() < end:
+        fg, _, _ = foreground(terminal(a.terminal))
+        if fg != found["pid"]:
+            break
+        time.sleep(0.3)
+    time.sleep(0.5)
+    _, argv, program = foreground(found["terminal"])
+    flags = kept_flags(argv) if program.startswith("claude") else []
+    rec = found["record"]
+    folder = rec.get("cwd") or ((found["terminal"].get("foreground") or {}).get("cwd")) or os.getcwd()
+    command = reopen_command(folder, found["cswap"], a.slot, flags, rec.get("name"), a.session)
+    log(a.session, "typing: %s" % command)
+    if hc("send", a.terminal, command).returncode != 0:
+        raise Stop("hc couldn't type the reopen command")
+    how = watch(a, folder, time.time() + 240)
+    log(a.session, "it runs as %s (%s)" % (a.email, "copied, with a new session id" if how == "copied" else "the same session, resumed"))
+    if a.then:
+        if send_when_idle(a.terminal, a.then, 120):
+            log(a.session, "sent the message")
+        else:
+            log(a.session, "it never went idle, so the message wasn't sent")
+
+
+def detach():
+    """Leaves the mod's process behind: it waits for this one, and the session it runs in ends."""
+    sys.stdout.flush()
+    if os.fork() > 0:
+        os._exit(0)
+    os.setsid()
+    if os.fork() > 0:
+        os._exit(0)
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--terminal", required=True)
+    p.add_argument("--session", required=True)
+    p.add_argument("--config-dir", required=True)
+    p.add_argument("--slot")
+    p.add_argument("--email")
+    p.add_argument("--then")
+    p.add_argument("--send-only", action="store_true")
+    a = p.parse_args()
+    if a.send_only and not a.then:
+        p.error("--send-only needs --then")
+    if not a.send_only and not (a.slot and a.email):
+        p.error("reopening needs --slot and --email")
+    try:
+        found = check(a)
+    except Stop as err:
+        print(json.dumps({"error": str(err)}))
+        return
+    print(json.dumps({"ok": True}))
+    detach()
+    try:
+        if a.send_only:
+            time.sleep(1.5)
+            sent = send_when_idle(a.terminal, a.then, 120)
+            log(a.session, "sent the message" if sent else "the session never went idle, so the message wasn't sent")
+        else:
+            reopen(a, found)
+    except Stop as err:
+        log(a.session, "stopped: %s" % err)
+    except Exception as err:  # noqa: BLE001 - a detached helper has nowhere else to say it
+        log(a.session, "failed: %r" % err)
+
+
+if __name__ == "__main__":
+    main()

@@ -176,10 +176,10 @@ if [ "${1:-}" = "--remote" ]; then
   done
   # Claude Code's mods in ~/.claude/mods, loaded by new sessions: the short command names, and
   # accounts (/auth, and the account tag on artifact links).
-  (cd agent-plugin/claude/mods && find short-names accounts -type f ! -name .DS_Store ! -name tsconfig.json ! -path '*/.claude-plugin/types/*') | while read -r f; do
+  (cd agent-plugin/claude/mods && find short-names accounts -type f ! -name .DS_Store ! -name tsconfig.json ! -path '*/.claude-plugin/types/*' ! -path '*/__pycache__/*') | while read -r f; do
     send ".claude/mods/$f" "agent-plugin/claude/mods/$f"
   done
-  hc exec --on "$m" -- chmod +x .claude/mods/accounts/signin .claude/mods/accounts/token
+  hc exec --on "$m" -- chmod +x .claude/mods/accounts/signin .claude/mods/accounts/token .claude/mods/accounts/reopen
   hc exec --on "$m" -i -- python3 - <agent-plugin/claude/add-mods.py
   # The accounts mod's table of aliases and emails, readable by its owner only.
   table="$HOME/.config/claude-accounts/accounts.json"
