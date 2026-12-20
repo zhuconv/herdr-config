@@ -11,7 +11,11 @@
 //   leaving the machine and its other sessions as they are; /auth off puts it
 //   back on the machine's login, and /auth alone lists the accounts. Its model
 //   requests carry the token of the login cswap (claude-swap) keeps for the
-//   account (see "/auth: one session" below).
+//   account (see "/auth: one session" below). That needs a build of Claude Code
+//   whose model requests pass a mod's http.fetch hook, and from about 2.1.347
+//   none does: there /auth says so and gives the command that reopens a copy of
+//   this conversation signed in as that account (`cswap run`), instead of
+//   claiming a switch that never happens.
 // - /auth-all <alias> switches this machine's Claude login to that account with
 //   cswap, and every session on it follows. A login cswap hasn't saved yet is
 //   saved first: a switch would otherwise write over it. For an account with no
@@ -169,7 +173,7 @@ function savedFor(saved: Saved[], email: string, org: string | null): Saved | nu
 
 const expired = (s: Saved | null) => s?.usageStatus === 'relogin_required'
 
-export function listing(accounts: Entry[], saved: Saved[], live: Live | null): string {
+export function listing(accounts: Entry[], saved: Saved[], live: Live | null, blind = false): string {
   const current = live && aliasOf(accounts, live)
   const lines = [`Claude accounts on this machine${current ? ` (now ${current})` : live ? ` (now ${live.email})` : ''}:`]
   const width = Math.max(4, ...accounts.map(a => a.alias.length))
@@ -198,7 +202,11 @@ export function listing(accounts: Entry[], saved: Saved[], live: Live | null): s
   if (unsigned) {
     lines.push('To sign in to each account not signed in here or expired, one after another, run ~/.claude/mods/accounts/signin in a terminal on this machine.')
   }
-  lines.push('/auth <alias> switches this session to that account; /auth-all <alias> switches the whole machine.')
+  lines.push(
+    blind
+      ? "/auth <alias> gives the command that reopens a copy of this conversation as that account (this build of Claude Code can't switch a running session); /auth-all <alias> switches the whole machine."
+      : '/auth <alias> switches this session to that account; /auth-all <alias> switches the whole machine.',
+  )
   return lines.join('\n')
 }
 
@@ -229,7 +237,7 @@ async function listAccounts($: EngineInterface, st: SessionState | undefined): P
   const live = await machineAccount($)
   const saved = await savedAccounts($)
   const note = await ownLoginNote($, accounts, live)
-  return { text: [listing(accounts, saved, live), ...(note ? [note] : []), ...sessionNote(st)].join('\n') }
+  return { text: [listing(accounts, saved, live, !!st?.blind), ...(note ? [note] : []), ...sessionNote(st)].join('\n') }
 }
 
 /** /auth-all <wanted>; `st`: this session's /auth, for what the answers say about it. */
@@ -300,7 +308,9 @@ export async function authAll($: EngineInterface, wanted: string, st?: SessionSt
   if (sw.exitCode !== 0) {
     return { text: [...lines, `cswap switch failed: ${(sw.stderr || sw.stdout).trim().slice(0, 500)}`].join('\n') }
   }
-  lines.push(`Switched this machine to ${name} (${target.email}). Running sessions here pick it up within about 30 seconds; new ones start on it.`)
+  lines.push(
+    `Switched this machine to ${name} (${target.email}). New sessions start on it, and running ones move at their next request; a newer Claude Code first stops each session that began on another account and asks: choose "Copy to ${target.email} … and continue", and the copy runs as ${name}.`,
+  )
   const note = await ownLoginNote($, accounts, await machineAccount($))
   if (note) lines.push(note)
   lines.push(...sessionNote(st))
@@ -322,10 +332,24 @@ export async function authAll($: EngineInterface, wanted: string, st?: SessionSt
 // login is that account (the machine switched to it), the requests keep their
 // own token. The choice is kept per session id ($.store): a resume or a respawn
 // keeps it, /auth off ends it. A request never waits on a token that can't be
-// had: it goes with the session's own login, and the session says so. A build of
-// Claude Code whose model requests don't pass a mod's http.fetch hook can't do
-// this at all: the end of the first turn finds no request seen, so the choice is
-// dropped and the session says so.
+// had: it goes with the session's own login, and the session says so.
+//
+// A build of Claude Code whose model requests don't pass a mod's http.fetch hook
+// can't do this at all, and from about 2.1.347 none does: cc-plugin-sec-default
+// keeps the engine's model requests from user-tier mods, and skips this mod's
+// classic.Stop as well. The end of a main-loop turn whose start this module saw,
+// that made model requests (it has usage) the hook never saw, marks the build
+// blind: for this process, and in $.store by its version, so /auth in any later
+// session on that version refuses at once. A turn that ended on an API error
+// proves less (nothing may have been sent): it marks this process only. Either
+// drops a choice made before, and the session says so. On a blind build /auth
+// gives what does work for one session: /exit, then `cswap run <slot>
+// --share-history -- --resume <id>` reopens the conversation in cswap's profile
+// for that account, signed in as it, with its history shared with ~/.claude so
+// --resume finds it. Claude Code binds a session to the account it began on, so
+// it asks there whether to copy the conversation to this account: the copy, a
+// new session id, runs as it, and the original stays with its own. That profile
+// keeps its own list of trusted folders, so it may ask that first.
 
 /** The account /auth runs a session as. */
 export type Chosen = { alias: string; email: string; org: string | null }
@@ -377,6 +401,10 @@ export type SessionState = {
   ownSeen: { at: number; login: Live | null } | null
   /** A model request of the engine has passed the http.fetch hook in this process. */
   seen: boolean
+  /** This build's model requests skip the hook, so /auth can't switch a running session. */
+  blind: boolean
+  /** The main-loop turns whose start this module heard: only those are judged. */
+  started: Set<string>
 }
 
 export const newSessionState = (): SessionState => ({
@@ -387,6 +415,8 @@ export const newSessionState = (): SessionState => ({
   failedAt: 0,
   ownSeen: null,
   seen: false,
+  blind: false,
+  started: new Set(),
 })
 
 /** What the accounts' answers add while the session runs on its own. */
@@ -447,14 +477,138 @@ async function tokenNow($: EngineInterface, st: SessionState): Promise<string | 
   return st.asking
 }
 
-/** At session start: the account kept for this session id, if any. */
+// --- A build whose model requests skip the hook ---------------------------------
+
+/** This build of Claude Code, as `claude --version` prints it; null where a build can't say. */
+async function buildVersion($: EngineInterface): Promise<string | null> {
+  try {
+    return (await $.session.version()).version || null
+  } catch {
+    return null
+  }
+}
+
+export const blindKey = (version: string) => `blind:${version}`
+
+/** A word for a POSIX shell, quoted when it needs to be. */
+const quoted = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
+
+/** What does work for one session on a blind build: reopening the conversation
+ *  in cswap's profile for the account, signed in as it. */
+export async function reopenSteps($: EngineInterface, alias: string, email: string, org: string | null): Promise<string[]> {
+  let slot = email
+  try {
+    const s = savedFor(await savedAccounts($), email, org)
+    if (s) slot = String(s.number)
+  } catch {
+    // cswap takes the email as well.
+  }
+  let id = ''
+  let cwd = ''
+  try {
+    id = await $.session.id()
+  } catch {
+    // An older build: the person picks the session.
+  }
+  try {
+    cwd = await $.session.cwd()
+  } catch {
+    // An older build: run it where the session ran.
+  }
+  return [
+    `To run this conversation alone as ${alias}: /exit, then run this in a terminal on this machine:`,
+    `  ${cwd ? `cd ${quoted(cwd)} && ` : ''}cswap run ${quoted(slot)} --share-history -- --resume${id ? ` ${id}` : ''}`,
+    `It opens signed in as ${alias}: trust the folder if asked, then choose "Copy to ${email} … and continue" and Continue. The copy runs as ${alias}; the original stays as it was. /auth-all ${alias} switches the whole machine instead.`,
+  ]
+}
+
+/** The name of this session's own login, for what the answers say. */
+async function ownName($: EngineInterface): Promise<string> {
+  const own = await sessionAccount($)
+  if (!own) return 'its own login'
+  let accounts: Entry[] = []
+  try {
+    accounts = await table($)
+  } catch {
+    // The email says it.
+  }
+  return aliasOf(accounts, own) ?? own.email
+}
+
+/** This session's model requests go to a gateway or a cloud provider, not to api.anthropic.com. */
+async function elsewhere($: EngineInterface): Promise<boolean> {
+  const set = (v: string | undefined) => !!v && v !== '0' && v.toLowerCase() !== 'false'
+  // Each name spelled out: the engine lists the variables a module reads.
+  if (set(await $.env.get('CLAUDE_CODE_USE_BEDROCK'))) return true
+  if (set(await $.env.get('CLAUDE_CODE_USE_VERTEX'))) return true
+  if (set(await $.env.get('CLAUDE_CODE_USE_FOUNDRY'))) return true
+  const base = await $.env.get('ANTHROPIC_BASE_URL')
+  return !!base && !/^https:\/\/api\.anthropic\.com\/?$/.test(base)
+}
+
+/** Marks this build blind: for this process, and with `keep` in $.store for its version. */
+async function markBlind($: EngineInterface, st: SessionState, keep: boolean) {
+  st.blind = true
+  if (!keep) return
+  const version = await buildVersion($)
+  if (!version) return
+  try {
+    await $.store.set(blindKey(version), true)
+  } catch {
+    // This process knows; a later session finds out again.
+  }
+}
+
+/** Drops a choice this build can't carry out, and says what does work. */
+async function dropChoice($: EngineInterface, st: SessionState) {
+  const c = st.chosen
+  if (!c) return
+  await choose($, st, null)
+  const own = await sessionAccount($)
+  // A transcript line shows no line breaks, and the engine heads it with the mod's name: one line each.
+  if (same(own, { email: c.email, org: c.org })) {
+    $.ui.log(`This session runs as ${c.alias}, but this build of Claude Code can't keep it there when the machine switches (its model requests no longer pass a mod's hooks), so /auth ${c.alias} is off: the session follows the machine's login again.`)
+    return
+  }
+  const name = await ownName($)
+  const steps = await reopenSteps($, c.alias, c.email, c.org)
+  for (const line of [`/auth ${c.alias} didn't take: this build of Claude Code no longer lets a mod change its model requests, so this session kept running as ${name}. /auth ${c.alias} is off now.`, ...steps]) {
+    $.ui.log(line.trim())
+  }
+  $.ui.toast(`/auth ${c.alias} didn't take: this session runs as ${name}. The lines in the transcript say how to reopen it as ${c.alias}.`, { timeoutMs: 15_000 })
+}
+
+/** At session start: the account kept for this session id, if any, and whether
+ *  this build is known to skip the hook. */
 export async function sessionStart($: EngineInterface, st: SessionState) {
   const kept = (await $.store.get(chosenKey(await $.session.id()))) as Partial<Chosen> | undefined
   st.chosen =
     typeof kept?.alias === 'string' && typeof kept.email === 'string'
       ? { alias: kept.alias, email: kept.email, org: typeof kept.org === 'string' ? kept.org : null }
       : null
+  const version = await buildVersion($)
+  if (version && (await $.store.get(blindKey(version))) === true) st.blind = true
+  if (st.blind && st.chosen) await dropChoice($, st)
   show($, st)
+}
+
+/** turn.start: the main-loop turns this module hears from their start, the only ones it judges. */
+export function turnStart(st: SessionState, e: { turnId?: string; agentId?: string }) {
+  if (!e.agentId && e.turnId) st.started.add(e.turnId)
+}
+
+/** turn.complete: a main-loop turn heard from its start, whose model requests
+ *  never passed the hook, shows this build skips it. One that made requests (its
+ *  usage) marks the build for later sessions; one that ended on an API error,
+ *  which may have sent nothing, marks this process alone. Either drops a choice. */
+export async function turnEnd($: EngineInterface, st: SessionState, e: { turnId?: string; agentId?: string; reason?: string; usage?: unknown }) {
+  if (e.agentId || !e.turnId || !st.started.delete(e.turnId) || st.seen) return
+  // Requests that go elsewhere than Anthropic's own API never meet MODEL_URL: they prove nothing.
+  if (await elsewhere($)) return
+  if (e.usage) await markBlind($, st, true)
+  else if (e.reason === 'error' && st.chosen) await markBlind($, st, false)
+  else return
+  await dropChoice($, st)
 }
 
 /** /auth <wanted>. */
@@ -494,6 +648,18 @@ export async function authSession($: EngineInterface, st: SessionState, wanted: 
 
   const c: Chosen = { alias: name, email, org: entry?.org ?? slot.organizationUuid?.toLowerCase() ?? null }
   const isOwn = same(own, { email: c.email, org: c.org })
+  if (st.blind) {
+    // This build's model requests skip the hook: say what does work, and keep nothing.
+    if (isOwn) return { text: `This session already runs as ${name} (${email}).` }
+    const version = await buildVersion($)
+    return {
+      text: [
+        `/auth ${name} can't switch a running session in this build of Claude Code${version ? ` (${version})` : ''}: its model requests no longer pass a mod's hooks, so they would stay on ${ownName}.`,
+        ...(await reopenSteps($, name, email, c.org)),
+      ].join('\n'),
+      context: [`The person asked to switch this session's Claude account to "${name}" with /auth, which this build of Claude Code can't do; the session stays on "${ownName}".`],
+    }
+  }
   // Asked now, so a token that can't be had is said here, not at the next request.
   const first = isOwn ? null : await askToken($, c, false)
   if (first && !first.token && !first.active) return { text: `Not switching: ${name}'s token couldn't be had (${first.error ?? 'no answer'}).` }
@@ -531,13 +697,13 @@ export async function sessionFetch($: EngineInterface, st: SessionState, e: Args
   return r
 }
 
-/** At the end of each turn: a turn whose model requests never passed the hook
- *  means this build can't run one session as another account. */
+/** classic.Stop, where a build still runs it for this mod: a turn whose model
+ *  requests never passed the hook means this build can't run one session as
+ *  another account. It hears no turn's start, so it marks this process alone. */
 export async function sessionStop($: EngineInterface, st: SessionState) {
-  const c = st.chosen
-  if (!c || st.seen) return
-  await choose($, st, null)
-  $.ui.toast(`/auth ${c.alias} can't work in this build of Claude Code (its model requests don't pass a mod's hooks), so this session stayed on its own login. /auth-all ${c.alias} switches the whole machine; a newer Claude Code makes /auth work.`)
+  if (!st.chosen || st.seen || (await elsewhere($))) return
+  await markBlind($, st, false)
+  await dropChoice($, st)
 }
 
 // --- Hooks -------------------------------------------------------------------
@@ -592,6 +758,25 @@ export const register: Register = on => {
     }
     return next(e)
   })
+
+  // Whether this build's model requests pass the hook at all: judged at the end
+  // of each main-loop turn. A build too old for these events skips them.
+  try {
+    on('turn.start', ($, e, next) => {
+      turnStart(mine, e)
+      return next(e)
+    })
+    on('turn.complete', async ($, e, next) => {
+      try {
+        await turnEnd($, mine, e)
+      } catch {
+        // Judged again at the next turn's end.
+      }
+      return next(e)
+    })
+  } catch {
+    // An older build: /auth works as it always did there.
+  }
 
   // Missing table entries are said once per session, not at every publish.
   let toldMissing = false

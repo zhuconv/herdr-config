@@ -3,7 +3,7 @@
 // account through cswap without losing a login.
 import type { EngineInterface, Next, On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { aliasOf, authAll, authSession, entries, newSessionState, sessionFetch, sessionStart, sessionStop, tag, UNSET } from '../hooks/register'
+import { aliasOf, authAll, authSession, blindKey, entries, newSessionState, reopenSteps, sessionFetch, sessionStart, sessionStop, tag, turnEnd, turnStart, UNSET } from '../hooks/register'
 
 /** /auth-all as typed at the prompt. */
 const typedAll = (args: string) =>
@@ -55,6 +55,11 @@ class Machine {
   store: Record<string, unknown> = {}
   statusLine: string | undefined = undefined
   toasts: string[] = []
+  /** other variables the session has */
+  env: Record<string, string> = {}
+  /** the build of Claude Code, and the folder the session runs in */
+  version = '2.1.353'
+  cwd = '/home/me/proj'
 
   constructor(email: string | null, org?: string) {
     if (email) this.files[`${HOME}/.claude.json`] = login(email, org)
@@ -111,7 +116,7 @@ class Machine {
   fake(): EngineInterface {
     const self = this
     return {
-      env: { get: async (name: string) => (name === 'HOME' ? HOME : name === 'CLAUDE_CONFIG_DIR' ? self.configDir : undefined) },
+      env: { get: async (name: string) => (name === 'HOME' ? HOME : name === 'CLAUDE_CONFIG_DIR' ? self.configDir : self.env[name]) },
       fs: {
         read: async (path: string) => {
           const text = self.files[path]
@@ -129,7 +134,7 @@ class Machine {
           delete self.store[key]
         },
       },
-      session: { id: async () => 'session-1' },
+      session: { id: async () => 'session-1', version: async () => ({ version: self.version }), cwd: async () => self.cwd },
       ui: {
         status: (text: string | undefined) => {
           self.statusLine = text
@@ -395,19 +400,36 @@ const OWN = '[redacted]'
 
 /** A session on machine m, driven as its hooks drive the mod: its commands
  *  (/auth, and /auth-all as `all`), its start, its model requests (`send`, with
- *  the credential as the engine shows it) and the end of a turn (`stop`). */
+ *  the credential as the engine shows it), classic.Stop (`stop`), and a turn's
+ *  start and end (`begin`, `end`; `turn` runs one whole, its request passing
+ *  the hook with `sent`). */
 function sessionOn(m: Machine) {
   const st = newSessionState()
   const $ = m.fake()
+  const send = (url = MESSAGES, headers: Record<string, string> = { authorization: OWN }) =>
+    sessionFetch($, st, { url, init: { method: 'POST', headers: { 'anthropic-beta': 'oauth-2025-04-20', ...headers }, body: '{}' } }, m.network())
+  const begin = (turnId = 'turn-1', agentId?: string) => turnStart(st, { turnId, agentId })
+  const end = (turnId = 'turn-1', { reason = 'answer', usage = true, agentId }: TurnEnd = {}) =>
+    turnEnd($, st, { turnId, agentId, reason, usage: usage ? { inputTokens: 10, outputTokens: 2 } : undefined })
+  let turns = 0
   return {
+    st,
     auth: (args: string) => authSession($, st, args),
     all: (args: string) => authAll($, args, st),
     start: () => sessionStart($, st),
-    send: (url = MESSAGES, headers: Record<string, string> = { authorization: OWN }) =>
-      sessionFetch($, st, { url, init: { method: 'POST', headers: { 'anthropic-beta': 'oauth-2025-04-20', ...headers }, body: '{}' } }, m.network()),
+    send,
     stop: () => sessionStop($, st),
+    begin,
+    end,
+    turn: async ({ sent = false, ...how }: TurnEnd & { sent?: boolean } = {}) => {
+      const id = `turn-${++turns}`
+      begin(id, how.agentId)
+      if (sent) await send()
+      await end(id, how)
+    },
   }
 }
+type TurnEnd = { reason?: string; usage?: boolean; agentId?: string }
 
 /** jian's machine, with gt and jian saved and the tokens cswap keeps for them. */
 function jians() {
@@ -598,27 +620,169 @@ test('the registered /auth and /auth-all answer at the prompt', async ($, on) =>
   expect(((await $.command.run(typedAll(''))) as { text: string }).text).toBe(text)
 })
 
-test("a build whose model requests skip the hook drops the account at the turn's end, and says so", async () => {
+/** What a session says when this build won't run it as gt, and how to reopen it as gt. */
+const REOPEN = 'cd /home/me/proj && cswap run 1 --share-history -- --resume session-1'
+const BLIND = blindKey('2.1.353')
+
+test("a turn whose model requests skip the hook marks this build, drops the account, and says how to reopen the session as it", async () => {
+  const m = jians()
+  const s = sessionOn(m)
+  await s.auth('gt')
+  expect(m.statusLine).toBe('Account: gt, this session only (/auth off)')
+  await s.turn()
+  expect(m.statusLine).toBe(undefined)
+  expect(m.store).toEqual({ [BLIND]: true })
+  // One transcript line each: a transcript line shows no line breaks.
+  expect(m.logs.length).toBe(4)
+  const said = m.logs
+  expect(said[0]).toBe(
+    "/auth gt didn't take: this build of Claude Code no longer lets a mod change its model requests, so this session kept running as jian. /auth gt is off now.",
+  )
+  expect(said[1]).toBe('To run this conversation alone as gt: /exit, then run this in a terminal on this machine:')
+  expect(said[2]).toBe(REOPEN)
+  expect(said[3]).toBe(
+    'It opens signed in as gt: trust the folder if asked, then choose "Copy to gt@example.com … and continue" and Continue. The copy runs as gt; the original stays as it was. /auth-all gt switches the whole machine instead.',
+  )
+  expect(m.toasts).toEqual(["/auth gt didn't take: this session runs as jian. The lines in the transcript say how to reopen it as gt."])
+  // Judged once: the next turns say nothing more.
+  await s.turn()
+  expect(m.logs.length).toBe(4)
+})
+
+test('on a marked build /auth refuses at once, keeps nothing and asks for no token', async () => {
+  const m = jians()
+  m.store = { [BLIND]: true }
+  const s = sessionOn(m)
+  await s.start()
+  const r = await s.auth('gt')
+  expect(r.text.split('\n')[0]).toBe(
+    "/auth gt can't switch a running session in this build of Claude Code (2.1.353): its model requests no longer pass a mod's hooks, so they would stay on jian.",
+  )
+  expect(r.text).toContain(REOPEN)
+  expect(r.context?.[0]).toContain('which this build of Claude Code can\'t do; the session stays on "jian"')
+  expect(m.store).toEqual({ [BLIND]: true })
+  expect(m.statusLine).toBe(undefined)
+  expect(m.asked).toEqual([])
+  expect((await s.auth('jian')).text).toBe('This session already runs as jian (jian@example.com).')
+  expect((await s.auth('')).text).toContain("/auth <alias> gives the command that reopens a copy of this conversation as that account (this build of Claude Code can't switch a running session)")
+})
+
+test("a session started on a marked build drops the account it kept, and says so", async () => {
+  const m = jians()
+  m.store = { [BLIND]: true, 'session:session-1': { alias: 'gt', email: 'gt@example.com', org: null } }
+  const s = sessionOn(m)
+  await s.start()
+  expect(m.store).toEqual({ [BLIND]: true })
+  expect(m.statusLine).toBe(undefined)
+  expect(m.logs[0]).toContain("/auth gt didn't take")
+  expect(m.logs).toContain(REOPEN)
+})
+
+test('another build of Claude Code is judged afresh', async () => {
+  const m = jians()
+  m.store = { [blindKey('2.1.347')]: true }
+  const s = sessionOn(m)
+  await s.start()
+  expect((await s.auth('gt')).text).toContain('This session now runs as gt')
+})
+
+test('a session whose own login is that account follows the machine again, and is told so', async () => {
+  const m = jians()
+  m.store = { [BLIND]: true, 'session:session-1': { alias: 'jian', email: 'jian@example.com', org: null } }
+  const s = sessionOn(m)
+  await s.start()
+  expect(m.store).toEqual({ [BLIND]: true })
+  expect(m.logs).toEqual([
+    "This session runs as jian, but this build of Claude Code can't keep it there when the machine switches (its model requests no longer pass a mod's hooks), so /auth jian is off: the session follows the machine's login again.",
+  ])
+  expect(m.toasts).toEqual([])
+})
+
+test('a turn that ended on an API error drops the account but marks this process alone', async () => {
+  const m = jians()
+  const s = sessionOn(m)
+  await s.auth('gt')
+  await s.turn({ reason: 'error', usage: false })
+  expect(m.store).toEqual({})
+  expect(m.logs[0]).toContain("/auth gt didn't take")
+  expect((await s.auth('gt')).text).toContain("can't switch a running session")
+  // Another session judges for itself.
+  expect((await sessionOn(m).auth('gt')).text).toContain('This session now runs as gt')
+})
+
+test('a session without /auth marks the build quietly, so /auth refuses at once', async () => {
+  const m = jians()
+  const s = sessionOn(m)
+  await s.turn()
+  expect(m.store).toEqual({ [BLIND]: true })
+  expect(m.logs).toEqual([])
+  expect(m.toasts).toEqual([])
+  expect((await s.auth('gt')).text).toContain("can't switch a running session")
+})
+
+test("subagents' turns, a turn heard only at its end, and an interrupted turn prove nothing", async () => {
+  const m = jians()
+  const s = sessionOn(m)
+  await s.auth('gt')
+  await s.turn({ agentId: 'agent-1' })
+  await s.end('turn-from-before-a-reload')
+  await s.turn({ reason: 'aborted', usage: false })
+  await s.turn({ reason: 'answer', usage: false })
+  expect(m.statusLine).toBe('Account: gt, this session only (/auth off)')
+  expect(m.store).toEqual({ 'session:session-1': { alias: 'gt', email: 'gt@example.com', org: null } })
+  expect(m.logs).toEqual([])
+})
+
+test('requests that go to a gateway or a cloud provider prove nothing', async () => {
+  const away: Record<string, string>[] = [{ ANTHROPIC_BASE_URL: 'https://gateway.example.com' }, { CLAUDE_CODE_USE_BEDROCK: '1' }]
+  for (const env of away) {
+    const m = jians()
+    m.env = env
+    const s = sessionOn(m)
+    await s.auth('gt')
+    await s.turn()
+    await s.stop()
+    expect(m.store).toEqual({ 'session:session-1': { alias: 'gt', email: 'gt@example.com', org: null } })
+    expect(m.logs).toEqual([])
+  }
+  const m = jians()
+  m.env = { ANTHROPIC_BASE_URL: 'https://api.anthropic.com', CLAUDE_CODE_USE_BEDROCK: '0' }
+  const s = sessionOn(m)
+  await s.turn()
+  expect(m.store).toEqual({ [BLIND]: true })
+})
+
+test("classic.Stop after a turn whose requests skipped the hook drops the account, and marks this process alone", async () => {
   const m = jians()
   const s = sessionOn(m)
   await s.auth('gt')
   await s.stop()
   expect(m.statusLine).toBe(undefined)
   expect(m.store).toEqual({})
-  expect(m.toasts).toEqual([
-    "/auth gt can't work in this build of Claude Code (its model requests don't pass a mod's hooks), so this session stayed on its own login. /auth-all gt switches the whole machine; a newer Claude Code makes /auth work.",
-  ])
+  expect(m.logs[0]).toContain("/auth gt didn't take")
+  expect(m.toasts).toEqual(["/auth gt didn't take: this session runs as jian. The lines in the transcript say how to reopen it as gt."])
+  expect((await s.auth('gt')).text).toContain("can't switch a running session")
 })
 
 test('a turn whose requests passed the hook keeps the account', async () => {
   const m = jians()
   const s = sessionOn(m)
-  await s.send()
   await s.auth('gt')
+  await s.turn({ sent: true })
   await s.stop()
-  await s.send()
-  await s.stop()
-  expect(auths(m)).toEqual([OWN, 'Bearer gt-1'])
+  await s.turn()
+  expect(auths(m)).toEqual(['Bearer gt-1'])
   expect(m.statusLine).toBe('Account: gt, this session only (/auth off)')
+  expect(m.store).toEqual({ 'session:session-1': { alias: 'gt', email: 'gt@example.com', org: null } })
   expect(m.toasts).toEqual([])
+  expect(m.logs).toEqual([])
+})
+
+test('the reopen command names the email where cswap has no slot number to give', async () => {
+  const m = jians()
+  m.store = { [BLIND]: true }
+  m.cswapAt = 'none'
+  // /auth itself needs cswap; the steps alone fall back to the email.
+  const steps = await reopenSteps(m.fake(), 'gt', 'gt@example.com', null)
+  expect(steps[1]).toBe('  cd /home/me/proj && cswap run gt@example.com --share-history -- --resume session-1')
 })
