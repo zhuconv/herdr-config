@@ -2,8 +2,7 @@
 
 Enforces Claude Code's str_replace safety semantics on PreToolUse:
 1. `edit_file` Target must match uniquely once (blocks silent replace-all);
-2. `write_file` may not overwrite an existing non-empty file;
-3. `run_command` scripts/redirections that write files trigger `force_ask` for user confirmation.
+2. `write_file` may not overwrite an existing non-empty file outside scratch space.
 
 install.sh runs it here, and on another machine through `hc exec --on <m> -i -- python3 -`.
 Does nothing where agy has never run (no ~/.gemini/antigravity-cli), and nothing twice. Before
@@ -21,7 +20,7 @@ cli = os.path.join(home, "antigravity-cli")
 if not os.path.isdir(cli):
     raise SystemExit(0)
 
-MATCHER = "edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file|run_command"
+MATCHER = "edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file"
 SPEC = {
     "PreToolUse": [
         {
