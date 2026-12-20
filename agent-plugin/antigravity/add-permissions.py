@@ -4,9 +4,13 @@ machine through `hc exec --on <m> -i -- python3 -`.
 
 - Allowed: `hc` (hc-workers, hc-find), `hcme`, and `cat`: a worker sends its report as
   `hc send <manager> "$(cat <file>)"`, and agy runs a command substitution without asking only
-  when every command in it is allowed. Yours: the `artifact-site` and `artifact-md` commands and
-  every artifact-site MCP tool. The helper scripts of hc-find and diagram-design that this
-  machine has, as `python3 ~/…` and with the full path, since agents type either.
+  when every command in it is allowed. `hc` and `hcme` also as `~/.local/bin/…` and with the
+  full path where they live there: a rule matches the command's first word literally, so
+  `command(hc)` misses `/home/<user>/.local/bin/hc send …`, which agy's auto mode then sends to
+  its reviewer, and that reviewer asks before a message to another session. Yours: the
+  `artifact-site` and `artifact-md` commands and every artifact-site MCP tool. The helper
+  scripts of hc-find and diagram-design that this machine has, as `python3 ~/…` and with the
+  full path, since agents type either.
 - Asking each time: whatever deletes a work on Yours or opens or closes access to one
   (`artifact-site visibility|share|revoke-share`, the matching MCP tools), and signing in or out.
   In agy an ask rule beats an allow rule.
@@ -45,6 +49,8 @@ ASK = [
     "mcp(artifact-site/artifact_site_collections_delete)",
     "mcp(artifact-site/artifact_site_records_delete)",
 ]
+# Commands in ~/.local/bin that agents also type by path; allowed that way too where they exist.
+BIN = ["hc", "hcme"]
 # Skill helper scripts (under ~/.agents/skills) that run without asking where they exist.
 SCRIPTS = [
     "hc-find/find.py",
@@ -62,6 +68,11 @@ SCRIPTS = [
 
 def wanted() -> tuple[list[str], list[str]]:
     allow = list(ALLOW)
+    for name in BIN:
+        full = os.path.join(HOME, ".local", "bin", name)
+        if os.path.exists(full):
+            allow.append(f"command(~/.local/bin/{name})")
+            allow.append(f"command({full})")
     for rel in SCRIPTS:
         full = os.path.join(HOME, ".agents", "skills", rel)
         if os.path.isfile(full):
