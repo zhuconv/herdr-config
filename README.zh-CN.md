@@ -50,6 +50,7 @@
 | **Pinned 拖动排序** | 在 Agents 列表里上下拖动置顶的 Agent，就能调整 *Pinned* 的顺序，手感和拖动 Project 一样；此后不论状态怎么变，顺序都不动，所有 Herdr 客户端看到的一样，新置顶的排在最后。 |
 | **退出后原位接回（`⌘⇧T`）** | 独占窗格的 Agent 退出（`Ctrl+C`、`/exit`、崩溃）时自动收起窗格；按 `⌘⇧T` 直接在原位置接回对话（`claude --resume`、`agy --conversation`），若已在别处运行则直接跳转不重开。 |
 | **一键 Fork（含 Slurm 节点）** | 鼠标悬停 Claude 窗格头点 **Fork**（`--resume <id> --fork-session`）即可在旁侧分出 `<名字> (fork)` 副本——`claude attach` 后台会话及 Slurm 计算节点上的会话同样支持（副本自动开在同一计算节点上）。 |
+| **划选一段话来解释** | 在 Claude Code 窗格里按住左键划过一段话，再点右键，选 **Explain in codex** 或 **Explain in agy**：正下方开出一个新窗格，占原窗格高度的 1/4，里面的 Agent 收到的第一条消息是 `Read <机器>/<终端> session, named <会话名>. explain "<选中的话>"`。它和那个 Claude 在同一台机器、同一个目录里运行，在 Agents 列表里挂在它下面，随它一起结束，会话名是 `explain-<会话名>`。 |
 | **后台会话感知与静默压缩** | `claude attach` 会话在 Mac 和服务器上均同步显示 *工作中 / 需要你 / 已完成* 并支持 `⌘G`；空闲自动压缩与 `/compact` 自动清掉瞬态标记，绝不误报“已完成”通知。 |
 | **三端一致的状态栏** | Claude Code 和 `agy` 在输入框下显示同一行：模型（Claude 用它的陶土橙，`agy` 用蓝色）、上下文用了多少、目录与 git 分支（有改动时带 `*`）、会话时长、effort，以及套餐的周用量和重置时间（`agy` 显示当前模型那一组的：Gemini，或 Claude 和 GPT）。目录前的 ⚡ 表示跳过了权限确认。Codex 用它自带的状态栏项目，顺序相同，带颜色，主题是 Catppuccin Mocha。 |
 
@@ -164,9 +165,9 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `herdr-app/fonts/` | `settings.json` 指定的终端字体 Hack 3.003（MIT 与 Bitstream Vera 许可，见 `Hack-LICENSE.md`）。macOS 和 Herdr 都不自带它；缺了它，Herdr 会改用自带的 JetBrains Mono。 |
 | `herdr-app/layouts/my-main.json` | 主布局 *my-main*：灰蓝焦点框、精简侧边栏（`my-chrome` → `my-projects` → `my-agents`）、自定义窗格头与右键菜单。 |
 | `herdr-app/mods/my-projects/` | 跨机器 Projects 面板、`optwatch.c`（`⌥` 键编号提示辅助程序）、`title.js`（ActivityWatch 窗口标题同步）及 `sortable.js`（拖动排序，*Pinned* 共用）。 |
-| `herdr-app/mods/my-tabs/` | 单项目标签栏、无闪烁合并分屏（`layoutdoc.js`）、Tab 改名同步会话名（`rename.js`）、关闭恢复与退出重连（`reopen.js`）、关闭 Manager 确认（`ask.js`、`workers.js`）、`⌘G` 定位计算（`waiting.js`、`glow.js`）、后台任务监听（`jobs.js`）及升级自检（`updatecheck.js`）。 |
+| `herdr-app/mods/my-tabs/` | 单项目标签栏、无闪烁合并分屏（`layoutdoc.js`）、Tab 改名同步会话名（`rename.js`）、关闭恢复与退出重连（`reopen.js`）、关闭 Manager 确认（`ask.js`、`workers.js`）、划选解释（`explain.js`）、`⌘G` 定位计算（`waiting.js`、`glow.js`）、后台任务监听（`jobs.js`）及升级自检（`updatecheck.js`）。 |
 | `herdr-app/mods/my-agents/`、`my-peek/` | Agents 列表（`agent · space`、Worker 树状挂载、机器标识、悬停 *Keep as tab*、安静的 *Bg* 分组、可拖动排序的 *Pinned*）及支持跨机器的 Worker Peek 顶栏。 |
-| `herdr-app/mods/my-pane/`、`my-menu/` | 悬停显示 **Fork**（支持本机与 Slurm 计算节点）和 **Move to new tab** 的窗格头，以及分屏/Worker 右键菜单。 |
+| `herdr-app/mods/my-pane/`、`my-menu/` | 悬停显示 **Fork**（支持本机与 Slurm 计算节点）和 **Move to new tab** 的窗格头，以及分屏/Worker 右键菜单；在 Claude 窗格里选中文字时，菜单里多出 Explain（`selected.js`）。 |
 | `herdr-app/mods/my-glow/`、`my-toast/`、`my-chrome/` | `⌘G` 窗格外框呼吸光晕、带真实会话名的右下角通知（完成提示音也由它播放：Herdr 自己的设成了静音文件，*Bg* 分组的 Agent 因此不响）、去 Logo 的紧凑侧栏顶条。 |
 | `herdr-app/mods/my-typort/` | `⌘`+点击处理（`link.js`）：经 `hc` 在被点终端所在的机器上运行 `typort <文件>`（`open.js`：在那边跑的脚本和取路径的逻辑）。 |
 | `herdr-app/mods/my-files/`、`my-changes/` | Herdr 自带 Files 和 Changes 面板的副本（Herdr 每次启动都会恢复它自己的版本）。只改了一处：在用 `hcs` 连到另一台机器 shell 的 pane 里，面板显示那台机器上的目录而不是本机的，Changes 也在那边提交。 |
@@ -178,7 +179,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 
 | 路径 | 职责说明 |
 |---|---|
-| `agent-plugin/shared/agent-note` | **Claude Code**、**Codex**（`agent-note codex`）与 **Antigravity**（`agent-note antigravity` + `agent-note agy-title`）共用的核心钩子：维护 `⌃Tab` 卡片、给新会话起简短英文名（Claude 的经由 `agent-note claude-name`：一个回答即会话名的 `UserPromptSubmit` 钩子）、追踪 `claude attach` 后台状态、记录计算节点主机名供 Fork 使用，并屏蔽空闲压缩假提醒。 |
+| `agent-plugin/shared/agent-note` | **Claude Code**、**Codex**（`agent-note codex`）与 **Antigravity**（`agent-note antigravity` + `agent-note agy-title`）共用的核心钩子：维护 `⌃Tab` 卡片、给新会话起简短英文名（Claude 的经由 `agent-note claude-name`：一个回答即会话名的 `UserPromptSubmit` 钩子；启动时带 `note.name` 标签的 Codex、`agy` 直接用标签里的名字）、追踪 `claude attach` 后台状态、记录计算节点主机名供 Fork 使用，并屏蔽空闲压缩假提醒。 |
 | `agent-plugin/shared/artifact-site-mcp`、`artifact-md`、`add-artifact-site.py` | 三端共用的自建 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 接入（代码里不写死地址：每台机器从 `~/.config/artifact-site/config.json` 读，没配置就报错，不会退回任何托管服务）：本地 stdio MCP 启动器（优先调 Node 24 CLI，无 Node 服务器自动回退纯 Python 3.9+ HTTP 转发）、Markdown/Mermaid/KaTeX 单页渲染发布器（`artifact-md`），以及幂等三端配置脚本（MCP、写进各家全局规则的发布与 `diagram-design` 画图路由规则、禁用内置 `Artifact` 工具并隐藏 `artifact-capabilities` 与内置 `artifact-diagramming`）。 |
 | `agent-plugin/shared/hcme` | 打印所在终端的 `hc` 地址（如 `mba/t5c`）。它是 `~/.local/bin` 里的命令而不是 shell 函数，所以 agent 的 `!` 和 shell 工具里也能用；`install.sh` 配置的每台机器都会装上。 |
 | `agent-plugin/shared/skills/hc-workers/`、`hc-find/` | 跨机器 Worker 调度（含 Slurm 集群指南 `vista.md`）与按名查找会话/读取记录的共享 Skill，统一装入 `~/.agents/skills/` 并软链至 `~/.claude/skills/`（Codex 与 `agy` 直接读取 `~/.agents/skills/`，无需链接）。 |

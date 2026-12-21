@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True  # no __pycache__ beside agent-note in the repo
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -186,6 +187,79 @@ class ClaudeNameTest(Stubbed):
                            input=json.dumps(event), capture_output=True, text=True, timeout=30,
                            env={**os.environ, "XDG_STATE_HOME": STATE})
         self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+
+class AskedNameTest(Stubbed):
+    """A Codex or agy started in a terminal with a name for its session (label note.name)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.labels = {"note.name": "explain-订单 导出 (fork)", "note.state": "working"}
+        self.renamed: list[str] = []
+        for name, stub in {"hc": self.hc, "claude_tty": lambda: None, "codex_thread": lambda sid: {}, "agy_made_title": lambda cid: "",
+                           "codex_rename": lambda own, sid, name: self.renamed.append(name),
+                           "codex_meta": lambda path: {"cli_version": "0.179.0", "originator": "codex_cli_rs"}}.items():
+            patch = mock.patch.object(note, name, stub)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def hc(self, *args: str) -> str:
+        if args[0] == "label":
+            for key, _, value in (pair.partition("=") for pair in args[2:]):
+                self.labels.pop(key, None) if not value else self.labels.update({key: value})
+        return json.dumps({"address": args[1], "labels": self.labels})
+
+    def test_codex_is_renamed_once_it_has_named_the_thread_itself(self) -> None:
+        # A /rename before that is lost: seen on 0.179, where Codex's name came 3-5 s in.
+        titles, waits = iter(["", "", "", "Explain the ABA problem"]), []  # the claim, the first message, then the wait
+        with mock.patch.object(note, "codex_thread", lambda sid: {"name": next(titles)}), \
+                mock.patch.dict(note.TITLE_WAIT, codex=60), mock.patch.object(note.time, "sleep", waits.append):
+            note.codex_claim("t7", self.sid, "Read …", None)
+        self.assertEqual((self.renamed, waits), (["explain-订单 导出 (fork)"], [1.0]))
+
+    def test_it_gets_that_name_as_it_is_and_the_next_session_one_of_its_own(self) -> None:
+        for agent, name in (("codex", note.codex_name), ("agy", note.agy_name)):
+            self.labels["note.name"] = "explain-订单 导出 (fork)"
+            args = (lambda sid: ("t7", sid, 'Read gpu1/t5 session. explain "x"', None)) if agent == "codex" else (lambda sid: (sid, "Read …", None, "t7"))
+            name(*args(self.sid + agent))
+            self.assertEqual(note.given_name(agent, self.sid + agent), "explain-订单 导出 (fork)")
+            self.assertEqual((self.calls, self.labels), ([], {"note.state": "working"}))  # Haiku wasn't asked
+            name(*args(self.sid + agent + "2"))  # after /new: from its message, as any other
+            self.assertEqual(note.given_name(agent, self.sid + agent + "2"), "csv-export-garbled-text")
+            self.calls.clear()
+        self.assertEqual(self.renamed, ["explain-订单 导出 (fork)", "csv-export-garbled-text"])
+
+
+class AgyTitleTest(Stubbed):
+    def title(self, title: str = "", cid: str | None = None, version: str | None = "1.6.1") -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, HC_TERMINAL_ID=""):
+            note.agy_title({"conversation_id": self.sid if cid is None else cid, "conversation_title": title, "version": version})
+        return out.getvalue()
+
+    def test_the_name_given_here_shows_over_agys_own_title_and_a_rename_over_both(self) -> None:
+        self.assertEqual(self.title(cid=""), "\n")
+        self.assertEqual(self.title(), "\n")
+        self.assertEqual(self.title("Explaining  Locks"), "Explaining Locks\n")  # no name yet
+        note.put(note.name_file("agy", self.sid), "explain-api-fix")
+        for title, shown in (("Explaining Locks", "explain-api-fix"), ("my locks", "my locks"), ("Explaining Locks", "explain-api-fix"), ("", "explain-api-fix")):
+            self.assertEqual(self.title(title), shown + "\n", title)
+
+    def test_a_name_given_before_agys_title_stays_as_that_comes(self) -> None:
+        note.put(note.name_file("agy", self.sid), "explain-api-fix")
+        for title in ("", "", "Explaining Locks", "Explaining Locks"):
+            self.assertEqual(self.title(title), "explain-api-fix\n", title)
+
+    def test_before_agy_1_5_28_only_a_rename_comes_in_the_state(self) -> None:
+        for version in ("1.5.27", None):
+            sid = f"{self.sid}-{version}"
+            note.put(note.name_file("agy", sid), "explain-api-fix")
+            for title, shown in (("", "explain-api-fix"), ("my locks", "my locks"), ("my locks", "my locks")):
+                self.assertEqual(self.title(title, sid, version), shown + "\n", (version, title))
+
+    def test_a_conversation_named_before_its_first_message_keeps_that(self) -> None:
+        note.put(note.name_file("agy", self.sid), "locks")
+        self.assertEqual(self.title("my locks"), "my locks\n")
 
 
 class AddAgentNoteTest(unittest.TestCase):

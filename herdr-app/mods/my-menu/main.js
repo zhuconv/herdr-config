@@ -6,12 +6,15 @@
 // bar's right-click): a pane of a split can move to a tab of its own ("Move to new tab": mods/
 // my-tabs "split-out"), and a tab's menu starts with the items its opener passes (props.extra).
 // The Agents list's worker rows open it too (tab "worker", mods/my-agents). A fourth element
-// of an item is a hint for the right, in place of its key.
+// of an item is a hint for the right, in place of its key; a fifth, an icon in its own colors.
+// With text selected in a pane that shows Claude Code, its menu starts with Explain in codex and
+// Explain in agy (selected.js; mods/my-tabs explain).
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, terminals, terminalRows, spaces, panes, exec, shared } from "herdr";
 import { parentOf } from "./projects.js";
+import { onScreen, selectionText } from "./selected.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -38,6 +41,30 @@ function starterName(term, all) {
   return first;
 }
 
+// A terminal's rows from..to (to not included), as many as terminalRows gives at once at a time.
+function rows(terminal, from, to) {
+  const out = [];
+  for (let at = from; at < to; at += 128) out.push(...(terminalRows(terminal, at, Math.min(128, to - at))?.rows ?? []));
+  return out;
+}
+
+// The text selected in a pane that shows Claude Code, or null (selected.js).
+function selectedIn(target, cx) {
+  const p = panes().find((x) => x.pane === target?.pane);
+  if (!p?.terminal || !(String(p.app ?? "").toLowerCase().includes("claude") || p.program?.key === "claude")) return null;
+  const own = terminals().find((t) => t.address === p.terminal)?.selection;
+  if (own) return selectionText(own, rows(p.terminal, Math.min(own.start.row, own.end.row), Math.max(own.start.row, own.end.row) + 1)) || null;
+  const text = cx.read_from_clipboard()?.trim() ?? "", total = terminalRows(p.terminal, 0, 1)?.total ?? 0;
+  return onScreen(text, rows(p.terminal, Math.max(0, total - 256), total)) ? text : null;
+}
+
+// "Explain in codex" / "Explain in agy", with their icons as the + menu shows them (mods/my-new-menu).
+function explainItems(pane, text) {
+  const known = Object.values(shared("new-menu.agents") ?? {}).flat();
+  return [["codex", "codex"], ["agy", "antigravity"]].map(([agent, key]) =>
+    [`Explain in ${agent}`, `my-tabs.explain ${JSON.stringify({ agent, pane, text })}`, undefined, undefined, known.find((a) => a.key === key)?.icon ?? `icons/${key}.svg`]);
+}
+
 // A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.
 async function checkout(folder, on) {
   const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: folder, on });
@@ -46,7 +73,7 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
-function items(p, git) {
+function items(p, git, selected) {
   p = p ?? {};
   const tg = p.target ?? {};
   switch (p.tab) {
@@ -64,6 +91,7 @@ function items(p, git) {
       const tab = panes().find((pane) => pane.pane === tg.pane)?.tab;
       const split = inTab && Boolean(tg.terminal) && panes().filter((pane) => pane.tab === tab).length > 1;
       return [
+        ...(inTab && selected ? explainItems(tg.pane, selected) : []),
         ...(split ? [["Move to new tab", `my-tabs.split-out ${tg.terminal}`]] : []),
         ...(inTab
           ? [
@@ -155,6 +183,7 @@ export default class Menu extends View {
     this.handle = cx.focus_handle();
     this.handle.focus();
     const p = props();
+    this.selected = p?.tab === "pane" ? selectedIn(p.target, cx) : null;
     const space = p?.tab === "space" && spaces().find((s) => s.id === p.target?.id);
     const folder = space && place(space);
     if (folder)
@@ -165,7 +194,7 @@ export default class Menu extends View {
   }
 
   choose(i, cx) {
-    const it = items(props(), this.git)[i];
+    const it = items(props(), this.git, this.selected)[i];
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
@@ -174,7 +203,7 @@ export default class Menu extends View {
 
   render(cx) {
     const t = theme();
-    const list = items(props(), this.git);
+    const list = items(props(), this.git, this.selected);
     return v_flex()
       .id("menu")
       .track_focus(this.handle)
@@ -195,6 +224,7 @@ export default class Menu extends View {
         list.map((it, i) =>
           v_flex()
             .when(i > 0 && (/\.(close|kill)( |$)/.test(it[1]) || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")
+              || (list[i - 1][1].startsWith("my-tabs.explain") && !it[1].startsWith("my-tabs.explain"))
               || (list[i - 1][1].startsWith("my-tabs.split-out") && !it[1].startsWith("my-tabs.split-out"))
               || (list[i - 1][1].startsWith("my-tabs.sendback") && !it[1].startsWith("my-tabs.sendback"))), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
             .child(h_flex()
@@ -209,7 +239,8 @@ export default class Menu extends View {
             .when(i === this.at, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => this.choose(i, cx))
-            .child(svg(menuIcon(it[1])).size(14).flex_none().text_color(it[1].startsWith("my-tabs.kill") ? t.blocked : t.muted))
+            .child(it[4] ? image(it[4]).size(14).flex_none()
+              : svg(menuIcon(it[1])).size(14).flex_none().text_color(it[1].startsWith("my-tabs.kill") ? t.blocked : t.muted))
             .child(div().flex_1().child(it[0]))
             .child(div().text_size(11).text_color(t.dim).child(it[3] ?? shortcut(it[1], it[2])))),
         ),

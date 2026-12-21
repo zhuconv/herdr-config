@@ -77,6 +77,8 @@ short English name instead, two to five lowercase words joined by hyphens, mostl
 English and short, else Haiku's shorter one. Claude's comes from the session's first message, at
 that message: `agent-note claude-name`, a UserPromptSubmit hook that Claude waits for (about a
 second, at the first message), names it with its JSON answer (hookSpecificOutput.sessionTitle).
+A Codex or agy started in a terminal with the label note.name gets that name as it is (Herdr's
+Explain, mods/my-tabs/explain.js: "explain-<the session it explains>").
 `agent-note title <title> [first message]` prints the name a title would make; `agent-note name
 <message>` the name a message would get, for an agent that gives no title.
 """
@@ -458,18 +460,37 @@ def agy_title(state):
     title, where Herdr reads every agent's session name (the pane header, the Agents list, the tab
     bar, ⌃Tab, toasts). It prints the conversation's name: the one /rename gave it, else the short
     one its hook gave it (agy_name; it shows from agy's next change of state after the name came),
-    else the title agy made for it itself (its /resume picker shows that; the state leaves it out),
-    else nothing (a new conversation). agy clears the title when it exits.
+    else the title agy made for it itself (agy_titled; its /resume picker shows that), else nothing
+    (a new conversation). agy clears the title when it exits.
     The first time it sees a conversation in its terminal (agy started, resumed, /clear), it also
     notes that conversation there, in the background: where it is, and while agy is idle, the
     conversation's last prompt and reply, or none (a resumed conversation gets no hook)."""
-    cid = str(state.get("conversation_id") or "")
-    name = state.get("conversation_title") or (given_name("agy", cid) or agy_made_title(cid) if cid else "")
-    print(" ".join(str(name or "").split()), flush=True)
+    cid, title = str(state.get("conversation_id") or ""), " ".join(str(state.get("conversation_title") or "").split())
+    if cid and agy_titled(cid, title, state.get("version")):
+        title = given_name("agy", cid) or title or " ".join(agy_made_title(cid).split())
+    print(title, flush=True)
     own = os.environ.get("HC_TERMINAL_ID")
     if own and cid and arrived(own, cid):
         up = os.getppid()  # agy, or its sh: the child's parent will be gone
         background(lambda: agy_arrived(own, cid, state, up))
+
+
+def agy_titled(cid, title, version):
+    """Whether title, a conversation's in the title command's state, is none ("") or the one agy made
+    for it itself, not a /rename's. agy's own comes there too since 1.5.28: it's the first one of a
+    conversation this saw without any, kept beside the conversation's name (".title")."""
+    if tuple(int(x) for x in re.findall(r"\d+", str(version or ""))[:3]) < (1, 5, 28):
+        return not title
+    path = name_file("agy", cid, ".title")
+    try:
+        with open(path) as f:
+            own = f.read()
+    except OSError:
+        own = None
+    if (own is None and not title) or (own == "" and title):
+        put(path, title)
+        own = title
+    return title in (own, "")
 
 
 def agy_arrived(own, cid, state, up):
@@ -836,20 +857,37 @@ def title_name(title, first="", wait=60):
     return answer_name(haiku(TITLE_ASK, f"<title>\n{title}\n</title>\n\n{context}{TITLE_LANGUAGE}\n\n{NAME_CUE}", wait))
 
 
-def made_name(agent, own_title, first):
-    """What a namer makes: the name from the agent's own title (own_title() asks for it, every
-    second or two, for up to TITLE_WAIT[agent]), else, when none comes, from the first message."""
+def awaited_title(agent, own_title):
+    """The title the agent gives its session itself (own_title() asks for it, every second or two),
+    or None when none comes within TITLE_WAIT[agent]."""
     end, poll = time.time() + TITLE_WAIT[agent], 2.0 if agent == "agy" else 1.0
     title = own_title()
     while not title and time.time() < end:
         time.sleep(poll)
         title = own_title()
+    return title
+
+
+def made_name(agent, own_title, first):
+    """What a namer makes: the name from the agent's own title (awaited_title), else, when none
+    comes, from the first message."""
+    title = awaited_title(agent, own_title)
     return title_name(title, first) if title else short_name(first)
+
+
+def asked_name(own):
+    """The name whoever started the terminal asked for (label note.name), or None. Taken from there: the
+    terminal's next session (/new) gets a name of its own."""
+    name = ((terminal(own) or {}).get("labels") or {}).get("note.name") if own else None
+    if name:
+        label(own, "note.name=")
+    return name or None
 
 
 def name_file(agent, sid, kind=""):
     """Where the name given to a session is kept; kind: its bookkeeping beside it (".tries", the
-    calls that found no name; ".lock", a namer at work; ".claim", a Codex thread seen unnamed)."""
+    calls that found no name; ".lock", a namer at work; ".claim", a Codex thread seen unnamed;
+    ".title", the title agy made)."""
     return os.path.join(NAMES, f"{agent}-{re.sub(r'[^A-Za-z0-9-]', '', sid or '') or 'none'}{kind}")
 
 
@@ -974,7 +1012,7 @@ def agy_name(cid, prompt, path=None, own=None):
 
     def work():
         first = (agy_first(agy_transcript(cid, path)) if tries("agy", cid) == 0 else None) or prompt
-        name_session("agy", cid, lambda: made_name("agy", lambda: agy_made_title(cid), first),
+        name_session("agy", cid, lambda: asked_name(own) or made_name("agy", lambda: agy_made_title(cid), first),
                      take=lambda name: agy_show(tty, cid, name, own))
 
     background(work)
@@ -1063,8 +1101,15 @@ def codex_namer(own, sid, prompt, path):
     if version < (0, 172):
         return
     first = (codex_thread(sid).get("first_user_message") if tries("codex", sid) == 0 else None) or prompt
-    name_session("codex", sid, lambda: made_name("codex", lambda: codex_thread(sid).get("name"), first),
-                 take=lambda name: codex_rename(own, sid, name))
+    own_title = lambda: codex_thread(sid).get("name")
+
+    def make():
+        asked = asked_name(own)
+        if asked:
+            awaited_title("codex", own_title)  # Codex's own name, seconds in, replaces one given before it
+        return asked or made_name("codex", own_title, first)
+
+    name_session("codex", sid, make, take=lambda name: codex_rename(own, sid, name))
 
 
 def codex_meta(path):

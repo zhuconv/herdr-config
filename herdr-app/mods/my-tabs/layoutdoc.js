@@ -1,4 +1,5 @@
-// Merging tabs by rewriting a machine's layout document, in one step.
+// Merging tabs, and giving a terminal a pane of a set height, by rewriting a machine's layout
+// document, in one step.
 //
 // Herdr keeps each machine's spaces, tabs and splits in that machine's core, as the document
 // "herdr-app": { spaces: [{ id, name, folder, tabs: [{ id, name, root }] }] }. A tab's root is
@@ -80,8 +81,25 @@ function firstBlock(node) {
   return c.type === "block" ? { block: c, parent: node } : firstBlock(c);
 }
 
-// A new split's id, shaped like Herdr's own ("s" and 32 hex digits).
-const randomId = () => "s" + Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+// A new split's id ("p": a pane's), shaped like Herdr's own (the letter and 32 hex digits).
+const randomId = (kind = "s") => kind + Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+
+// `unit` goes right below `block`, one of `parent`'s children, and takes `share` of its height.
+function below(parent, block, unit, share, newId) {
+  const i = parent.children.indexOf(block);
+  if (parent.type === "column") {
+    const ws = shares(parent.children);
+    parent.children.splice(i + 1, 0, unit);
+    ws.splice(i, 1, ws[i] * (1 - share), ws[i] * share);
+    setShares(parent.children, ws);
+    return;
+  }
+  const col = { type: "column", id: newId(), children: [block, unit] };
+  if (block.size) col.size = block.size;
+  delete block.size;
+  setShares(col.children, [1 - share, share]);
+  parent.children[i] = col;
+}
 
 // `moving` (nodes, as they came out of their tab) joins `root`'s children: "right" adds them at
 // the right end, each an even share (the others keep their proportions); "down" puts them,
@@ -91,19 +109,7 @@ function join(root, moving, mode, newId) {
     const { block, parent } = firstBlock(root);
     const unit = moving.length === 1 ? moving[0] : { type: "row", id: newId(), children: moving };
     if (moving.length > 1) setShares(moving, shares(moving));
-    if (parent.type === "column") {
-      const ws = shares(parent.children), i = parent.children.indexOf(block);
-      parent.children.splice(i + 1, 0, unit);
-      ws.splice(i + 1, 0, ws[i] / 2);
-      ws[i] /= 2;
-      setShares(parent.children, ws);
-    } else {
-      const col = { type: "column", id: newId(), children: [block, unit] };
-      if (block.size) col.size = block.size;
-      delete block.size;
-      setShares(col.children, [1, 1]);
-      parent.children[parent.children.indexOf(block)] = col;
-    }
+    below(parent, block, unit, 1 / 2, newId);
     return;
   }
   const n = root.children.length, k = moving.length;
@@ -177,6 +183,21 @@ export function mergeLayout(value, { src, dst, terminal = null, mode = "right", 
     }
   }
   return { doc, container: holder.tab.id, gone: rest.length ? null : other.tab.id, moved };
+}
+
+// Gives a terminal without a pane one right below the pane `pane` of the tab `tab`, with `share` of its
+// height. Returns { doc, space, tab } (where it shows now, for its herdr.space / herdr.tab labels), or
+// null: an unexpected document, or no such pane.
+export function insertBelow(value, { tab, pane, terminal, share }, newId = randomId) {
+  const doc = JSON.parse(JSON.stringify(value ?? null));
+  const at = findTab(doc, tab);
+  if (!at || !isTab(at.tab)) return null;
+  const holding = (node) => (node.children.some((c) => c.id === pane) ? node
+    : node.children.reduce((got, c) => got ?? (c.type === "block" ? null : holding(c)), null));
+  const parent = holding(at.tab.root);
+  if (!parent) return null;
+  below(parent, parent.children.find((c) => c.id === pane), { type: "block", id: newId("p"), content: { terminal } }, share, newId);
+  return { doc, space: at.space.id, tab };
 }
 
 // The bar's dragged order (tab ids) after a merge kept in src: src takes dst's place, and dst
