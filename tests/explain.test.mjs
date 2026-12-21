@@ -1,6 +1,5 @@
 // The pane menu's Explain in codex / Explain in agy: what counts as selected in a Claude pane
-// (mods/my-menu/selected.js), the new session's message, names and command (mods/my-tabs/explain.js),
-// and its pane, a quarter of the height below (layoutdoc.js insertBelow).
+// (mods/my-menu/selected.js), and the new session's message, names and command (mods/my-tabs/explain.js).
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
@@ -11,7 +10,6 @@ const root = process.env.HERDR_TEST_ROOT ?? resolve(import.meta.dirname, '..');
 const mod = (path) => import(pathToFileURL(`${root}/herdr-app/mods/${path}`));
 const { onScreen, selectionText } = await mod('my-menu/selected.js');
 const { promptFor, namesFor, AGENTS, loginArgv, nodeOf, nodeArgv } = await mod('my-tabs/explain.js');
-const { insertBelow } = await mod('my-tabs/layoutdoc.js');
 
 // Rows as terminalRows gives them: a wide character is one cell of two columns, a blank cell "".
 const row = (s, wrapped = false) => ({ wrapped, cells: [...s].map((c) => ({ text: c === ' ' ? '' : c, wide: /[\u2e80-\uffef]/.test(c) })) });
@@ -87,7 +85,10 @@ test('the message reaches the agent as one argument, through the login shell and
   const print = [process.execPath, '-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))', prompt];
   const env = { ...process.env, SHELL: '/bin/sh', HOME: '/nonexistent' };
   const [sh, ...rest] = loginArgv(print);
-  assert.deepEqual(JSON.parse(spawnSync(sh, rest, { env, input: '' }).stdout), [prompt]); // the shell that stays then ends with its input
+  const ran = spawnSync(sh, rest, { env, input: 'echo stayed\n' });
+  assert.deepEqual([JSON.parse(ran.stdout), ran.status], [[prompt], 0]); // and the shell ends with it
+  const [, ...failing] = loginArgv(['/nonexistent/agent']);
+  assert.equal(spawnSync(sh, failing, { env, input: 'echo stayed\n' }).stdout.toString(), 'stayed\n'); // one that failed leaves the shell
 
   const node = nodeOf({ 'note.host': 'c123-456', 'note.cwd': "/work/it's here" });
   assert.deepEqual(node, { host: 'c123-456', cwd: "/work/it's here" });
@@ -103,43 +104,4 @@ test('the message reaches the agent as one argument, through the login shell and
 
 test('agy takes its first message after -i', () => {
   assert.deepEqual(AGENTS.agy('p'), ['agy', '--mode', 'auto', '-i', 'p']);
-});
-
-const blk = (t, w) => ({ type: 'block', id: `p${t}`, content: { terminal: t }, ...(w ? { size: { weight: w } } : {}) });
-const tab = (id, ...children) => ({ id, name: '', root: { type: 'row', id, children } });
-const doc = (...tabs) => ({ spaces: [{ id: 'S', name: '', folder: '/x', tabs }] });
-const show = (n) => {
-  const w = n.size?.weight ? `:${Math.round(n.size.weight * 1000) / 1000}` : '';
-  return (n.type === 'block' ? n.content.terminal ?? n.content.mod : `${n.type}[${n.children.map(show).join(' ')}]`) + w;
-};
-const below = (d, t, at = 'T') => insertBelow(d, { tab: at, pane: `p${t}`, terminal: 'new', share: 1 / 4 });
-
-test('a pane alone in its tab: three quarters above, a quarter below', () => {
-  const d = doc(tab('A', blk('z')), tab('T', blk('a'))), was = JSON.stringify(d);
-  const r = below(d, 'a');
-  assert.equal(show(r.doc.spaces[0].tabs[1].root), 'row[column[a:0.75 new:0.25]]');
-  assert.deepEqual([r.space, r.tab], ['S', 'T']);
-  assert.equal(JSON.stringify(d), was);
-  const col = r.doc.spaces[0].tabs[1].root.children[0];
-  assert.match(col.id, /^s[0-9a-f]{32}$/);
-  assert.match(col.children[1].id, /^p[0-9a-f]{32}$/);
-});
-
-test('beside others: its column keeps the width it had', () => {
-  assert.equal(show(below(doc(tab('T', blk('a', 0.6), blk('b', 0.4))), 'b').doc.spaces[0].tabs[0].root), 'row[a:0.6 column[b:0.75 new:0.25]:0.4]');
-});
-
-test('in a column: only its own height is shared, 3 to 1', () => {
-  const column = { type: 'column', id: 's1', children: [blk('a', 0.5), blk('b', 1), blk('c', 0.5)], size: { weight: 0.5 } };
-  const r = below(doc(tab('T', column, blk('d', 0.5))), 'b');
-  assert.equal(show(r.doc.spaces[0].tabs[0].root), 'row[column[a:0.25 b:0.375 new:0.125 c:0.25]:0.5 d:0.5]');
-  // Again from the same pane: the newest is right below it.
-  const again = insertBelow(r.doc, { tab: 'T', pane: 'pb', terminal: 'new2', share: 1 / 4 });
-  assert.equal(show(again.doc.spaces[0].tabs[0].root), 'row[column[a:0.25 b:0.281 new2:0.094 new:0.125 c:0.25]:0.5 d:0.5]');
-});
-
-test('nothing is written for a pane or tab that is gone, or a document it does not know', () => {
-  assert.equal(below(doc(tab('T', blk('a'))), 'gone'), null);
-  assert.equal(below(doc(tab('T', blk('a'))), 'a', 'gone'), null);
-  for (const odd of [null, {}, { spaces: [{ id: 'S', tabs: [{ id: 'T', root: { type: 'grid', id: 'T', children: [blk('a')] } }] }] }]) assert.equal(below(odd, 'a'), null);
 });

@@ -91,7 +91,7 @@ function items(p, git, selected) {
       const tab = panes().find((pane) => pane.pane === tg.pane)?.tab;
       const split = inTab && Boolean(tg.terminal) && panes().filter((pane) => pane.tab === tab).length > 1;
       return [
-        ...(inTab && selected ? explainItems(tg.pane, selected) : []),
+        ...(selected ? explainItems(tg.pane, selected) : []),
         ...(split ? [["Move to new tab", `my-tabs.split-out ${tg.terminal}`]] : []),
         ...(inTab
           ? [

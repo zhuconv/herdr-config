@@ -15,7 +15,7 @@ import { Recent } from "./recent.js";
 import { openPeek } from "./peek.js";
 import { paste, pasteImage, borrower } from "./paste.js";
 import { tabsOf, agentKeys, withBackground, tabProject, tabGroups, nthTab, replacement, dropZone, withDirColors, place, withGroup, shortPath, ownerOf, starters, attachedOf, hcsOpen, seenMirror, LOCAL_KEY, inBg, toastRings, nameOf } from "./projects.js";
-import { mergeLayout, insertBelow, swapOrder, localId } from "./layoutdoc.js";
+import { mergeLayout, swapOrder, localId } from "./layoutdoc.js";
 import { AGENTS, promptFor, namesFor, loginArgv, nodeOf, nodeArgv } from "./explain.js";
 import { CHECK_EVERY, HOLD, HeldNotice, readyKey, installedKey, about, notice } from "./updatecheck.js";
 import { openReport, reportView } from "./updateview.js";
@@ -69,22 +69,6 @@ async function coreCall(method, params) {
     "sh", line(1, "hello", {}), line(2, method, params)], { timeout: 20000 });
   for (const l of r.stdout.split("\n")) {
     try { const m = JSON.parse(l); if (m?.id === 2) return m; } catch {}
-  }
-  return null;
-}
-
-// Rewrites a machine's layout document (layoutdoc.js; machine: null for this computer): edit(value)
-// gives { doc, … }, or null when it can't be done there. Another writer got there first: read again.
-// What edit gave, once written; null when nothing was.
-async function editLayout(machine, edit) {
-  const on = machine ? { on: machine } : {};
-  for (let i = 0; i < 3; i++) {
-    const got = (await coreCall("doc.get", { name: "herdr-app", ...on }))?.result;
-    const plan = got ? edit(got.value) : null;
-    if (!plan) return null;
-    const set = await coreCall("doc.set", { name: "herdr-app", value: plan.doc, version: got.version, ...on });
-    if (set?.result) return plan;
-    if (set?.error?.data?.kind !== "conflict") return null;
   }
   return null;
 }
@@ -193,7 +177,7 @@ export default class Tabs extends View {
           else if (c.startsWith("peek ")) openPeek(c.slice(5).trim());
           // "explain {agent, pane, text}": the pane menu's Explain in codex / Explain in agy (mods/
           // my-menu). A task of its own, as the machine may take a moment; one after another, so the
-          // next one's name and place go by what the last one left.
+          // next one's name goes by the last one's.
           else if (c.startsWith("explain ")) {
             const ask = JSON.parse(c.slice(8));
             cx.spawn((cx) => (this.explaining = (this.explaining ?? Promise.resolve()).then(() => this.explain(cx, ask))
@@ -1090,18 +1074,22 @@ export default class Tabs extends View {
     const tabs = allTabs(), src = tabs.find((t) => t.id === d.id), to = tabs.find((t) => t.id === dst.id);
     if (!src || !to || src.id === to.id) return false;
     const machine = spaces().find((s) => s.id === to.space)?.machine ?? null;
-    const full = (id) => (machine ? `${machine}/${id}` : id);
+    const on = machine ? { on: machine } : {}, full = (id) => (machine ? `${machine}/${id}` : id);
     const shown = focused()?.tab ?? null;
     const keep = shown === src.id && src.space === to.space ? "src" : "dst";
-    let tried = false;
-    const plan = await editLayout(machine, (value) => {
-      const p = mergeLayout(value, { src: localId(src.id), dst: localId(to.id), terminal: d.kind === "pane" ? localId(d.terminal) : null,
+    let plan = null;
+    for (let i = 0; i < 3 && !plan; i++) {
+      const got = (await coreCall("doc.get", { name: "herdr-app", ...on }))?.result;
+      if (!got) return false;
+      const p = mergeLayout(got.value, { src: localId(src.id), dst: localId(to.id), terminal: d.kind === "pane" ? localId(d.terminal) : null,
         mode: d.alt ? "down" : "right", keep });
+      if (!p) return false;
       // The tab on screen leaving for another space: show the other first, as the steps would.
-      if (p && !tried && shown === src.id && keep === "dst") select(to);
-      tried = true;
-      return p;
-    });
+      if (i === 0 && shown === src.id && keep === "dst") select(to);
+      const set = await coreCall("doc.set", { name: "herdr-app", value: p.doc, version: got.version, ...on });
+      if (set?.result) plan = p;
+      else if (set?.error?.data?.kind !== "conflict") return false; // conflict: read again
+    }
     if (!plan) return false;
     // A terminal's herdr.space / herdr.tab labels say where it shows when it has no pane: they
     // follow it, as Herdr's own moves do.
@@ -1256,42 +1244,32 @@ export default class Tabs extends View {
 
   // ---- Explain in codex / Explain in agy (the pane menu, mods/my-menu; explain.js)
 
-  // The text selected in a pane that shows Claude Code goes to a new Codex or agy right below it, in
-  // a quarter of its height. The new one is the pane's hc child (under it in the Agents list, and
-  // ends with it), called "explain-<the session's name>": agent-note gives its session the name in the
-  // label note.name. It starts where that Claude runs: on its machine, in its folder; for an hcs pane
-  // attached here from there, as a split of it would be.
+  // The text selected in a pane that shows Claude Code goes to a new Codex or agy, the hc child of
+  // the terminal that Claude runs in (for an hcs pane, the one it shows): it has no tab, only a peek
+  // (peek.js), which opens at once and again from its row under that Claude's in the Agents list, and
+  // it ends with that terminal. It runs on the same machine, in the same folder. It's called
+  // "explain-<the session's name>": agent-note gives its session the name in the label note.name.
   async explain(cx, { agent, pane, text }) {
     const p = panes().find((x) => x.pane === pane);
     if (!p?.terminal) return;
-    const all = terminals(), via = this.attachedHere(p), machine = machineOf(p.terminal);
-    const address = via?.address ?? p.terminal, here = shared(LOCAL_KEY);
+    const all = terminals(), via = this.attachedHere(p), address = via?.address ?? p.terminal;
+    const machine = machineOf(address), here = shared(LOCAL_KEY), cwd = via ? via.cwd : p.cwd;
     const title = nameOf({ ...p, address: p.terminal }), name = title === p.program?.name ? null : title;
     const names = namesFor(name ?? localId(address), new Set(all.filter((t) => t.state === "live").map((t) => t.name)));
-    const node = nodeOf((via?.term ?? all.find((t) => t.address === address))?.labels);
-    let argv = AGENTS[agent](promptFor(address.includes("/") || !here ? address : `${here}/${address}`, name, text));
+    const node = nodeOf(all.find((t) => t.address === address)?.labels);
+    let argv = AGENTS[agent](promptFor(machine || !here ? address : `${here}/${address}`, name, text));
     if (node) argv = nodeArgv(node, argv);
-    const label = ["--label", `note.name=${names.session}`];
-    const r = await hc(["run", "--bg", "--json", "--keep", "--no-notify", "--name", names.hc, "--parent", p.terminal,
-      ...(machine ? ["--on", machine] : []), ...(p.cwd ? ["--cwd", p.cwd] : []),
-      ...(via ? ["--", ...hcsOpen(home(), via.machine, via.cwd, argv, label)] : [...label, "--", ...loginArgv(argv)])]);
+    const r = await hc(["run", "--bg", "--json", "--rm", "--no-notify", "--name", names.hc, "--label", `note.name=${names.session}`, "--parent", address,
+      ...(machine ? ["--on", machine] : []), ...(cwd ? ["--cwd", cwd] : []), "--", ...loginArgv(argv)]);
     let got = null;
     try { got = JSON.parse(r.stdout || r.stderr); } catch {}
-    const terminal = got?.address;
-    if (!terminal) {
+    if (!got?.address) {
       notify({ title: `Couldn't start ${agent}`, body: got?.error?.message ?? r.stderr, level: "error" });
       return;
     }
-    const at = await editLayout(machine, (value) => insertBelow(value, { tab: localId(p.tab), pane: localId(pane), terminal: localId(terminal), share: 1 / 4 }));
-    if (at) await hc(["label", terminal, `herdr.space=${at.space}`, `herdr.tab=${at.tab}`]);
-    else { // Herdr's own way, half and half
-      run("pane.focus", { pane });
-      run("terminal.keep", { terminal, place: "down" });
-    }
-    if (!(await this.shown(cx, terminal, true))) return;
-    // Zoomed, the pane would hide it.
-    if (panes().find((x) => x.pane === pane)?.zoomed) run("pane.zoom", { pane });
-    if (focused()?.tab === p.tab) run("pane.focus", { terminal });
+    // Once Herdr lists it (up to 5 s).
+    for (let i = 0; i < 100 && !terminals().some((t) => t.address === got.address); i++) await cx.sleep(50);
+    openPeek(got.address);
   }
 
   // ---- drawing

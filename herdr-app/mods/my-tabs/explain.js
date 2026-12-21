@@ -1,6 +1,6 @@
 // my-tabs: Explain in codex / Explain in agy (the pane menu, mods/my-menu). The text selected in a
-// pane that shows Claude Code goes to a new Codex or agy right below it, whose first message names
-// the session to read and quotes the text. Pure; main.js (explain) starts it and gives it its pane.
+// pane that shows Claude Code goes to a new Codex or agy, shown in a peek, whose first message names
+// the session to read and quotes the text. Pure; main.js (explain) starts it.
 
 // `Read gpu1/t5 session, named api-fix. explain "…"`: the agent finds the session by its address
 // (the hc-find skill). name: null for a session without one.
@@ -32,9 +32,10 @@ export const AGENTS = {
   agy: (prompt) => ["agy", "--mode", "auto", "-i", prompt],
 };
 
-// A program as Herdr starts an agent: through the machine's login shell, which stays after it.
+// A program through the machine's login shell, as Herdr starts an agent. The terminal ends with it,
+// unless it failed: then the shell stays, and the peek shows why.
 export const loginArgv = (argv) =>
-  ["sh", "-c", `exec "\${SHELL:-/bin/sh}" -lic '"$@"; exec "$0" -li' "\${SHELL:-/bin/sh}" "$@"`, "sh", ...argv];
+  ["sh", "-c", `exec "\${SHELL:-/bin/sh}" -lic '"$@" || exec "$0" -li' "\${SHELL:-/bin/sh}" "$@"`, "sh", ...argv];
 
 // The host a pane's Claude runs on when the pane only shows it, a cluster's compute node reached
 // through ssh or idev (the agent-note hook's labels), and its folder there; else null. An agent for it

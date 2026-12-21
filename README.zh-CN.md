@@ -50,7 +50,7 @@
 | **Pinned 拖动排序** | 在 Agents 列表里上下拖动置顶的 Agent，就能调整 *Pinned* 的顺序，手感和拖动 Project 一样；此后不论状态怎么变，顺序都不动，所有 Herdr 客户端看到的一样，新置顶的排在最后。 |
 | **退出后原位接回（`⌘⇧T`）** | 独占窗格的 Agent 退出（`Ctrl+C`、`/exit`、崩溃）时自动收起窗格；按 `⌘⇧T` 直接在原位置接回对话（`claude --resume`、`agy --conversation`），若已在别处运行则直接跳转不重开。 |
 | **一键 Fork（含 Slurm 节点）** | 鼠标悬停 Claude 窗格头点 **Fork**（`--resume <id> --fork-session`）即可在旁侧分出 `<名字> (fork)` 副本——`claude attach` 后台会话及 Slurm 计算节点上的会话同样支持（副本自动开在同一计算节点上）。 |
-| **划选一段话来解释** | 在 Claude Code 窗格里按住左键划过一段话，再点右键，选 **Explain in codex** 或 **Explain in agy**：正下方开出一个新窗格，占原窗格高度的 1/4，里面的 Agent 收到的第一条消息是 `Read <机器>/<终端> session, named <会话名>. explain "<选中的话>"`。它和那个 Claude 在同一台机器、同一个目录里运行，在 Agents 列表里挂在它下面，随它一起结束，会话名是 `explain-<会话名>`。 |
+| **划选一段话来解释** | 在 Claude Code 窗格里按住左键划过一段话，再点右键，选 **Explain in codex** 或 **Explain in agy**：对应的 Agent 作为这个 Claude 的子会话启动，并立刻弹出 Peek 窗口，收到的第一条消息是 `Read <机器>/<终端> session, named <会话名>. explain "<选中的话>"`。它没有标签页（点 *keep* 才会变成标签页），和那个 Claude 在同一台机器、同一个目录里运行，在 Agents 列表里挂在它下面，点一下可以再次 Peek；退出 Agent 或那个 Claude 结束时它就结束，会话名是 `explain-<会话名>`。 |
 | **后台会话感知与静默压缩** | `claude attach` 会话在 Mac 和服务器上均同步显示 *工作中 / 需要你 / 已完成* 并支持 `⌘G`；空闲自动压缩与 `/compact` 自动清掉瞬态标记，绝不误报“已完成”通知。 |
 | **三端一致的状态栏** | Claude Code 和 `agy` 在输入框下显示同一行：模型（Claude 用它的陶土橙，`agy` 用蓝色）、上下文用了多少、目录与 git 分支（有改动时带 `*`）、会话时长、effort，以及套餐的周用量和重置时间（`agy` 显示当前模型那一组的：Gemini，或 Claude 和 GPT）。目录前的 ⚡ 表示跳过了权限确认。Codex 用它自带的状态栏项目，顺序相同，带颜色，主题是 Catppuccin Mocha。 |
 
