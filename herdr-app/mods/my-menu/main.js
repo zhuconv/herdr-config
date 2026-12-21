@@ -178,7 +178,7 @@ function shortcut(name, args) {
 
 export default class Menu extends View {
   init(_props, cx) {
-    this.at = 0;
+    this.at = -1; // the highlighted item (point): none until the pointer or an arrow key gets to one
     this.git = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -191,6 +191,13 @@ export default class Menu extends View {
         this.git = await checkout(folder, space.machine).catch(() => null);
         cx.notify();
       });
+  }
+
+  // Moves the one highlight, which the pointer and the arrow keys share.
+  point(i, cx) {
+    if (i === this.at) return;
+    this.at = i;
+    cx.notify();
   }
 
   choose(i, cx) {
@@ -213,12 +220,10 @@ export default class Menu extends View {
       .bg(t.popover)
       .text_size(12.8)
       .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % list.length;
-        else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
+        if (e.key === "down") this.point((this.at + 1) % list.length, cx);
+        else if (e.key === "up") this.point(this.at > 0 ? this.at - 1 : list.length - 1, cx);
         else if (e.key === "enter") this.choose(this.at, cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
-        else return;
-        cx.notify();
       })
       .children(
         list.map((it, i) =>
@@ -237,7 +242,8 @@ export default class Menu extends View {
             .justify_between()
             .text_color(it[1].startsWith("my-tabs.kill") ? t.blocked : t.foreground)
             .when(i === this.at, (el) => el.bg(t.selected))
-            .hover((s) => s.bg(t.hover))
+            .on_mouse_move((_e, cx) => this.point(i, cx))
+            .on_hover((inside, cx) => { if (!inside && i === this.at) this.point(-1, cx); })
             .on_click((_e, cx) => this.choose(i, cx))
             .child(it[4] ? image(it[4]).size(14).flex_none()
               : svg(menuIcon(it[1])).size(14).flex_none().text_color(it[1].startsWith("my-tabs.kill") ? t.blocked : t.muted))
