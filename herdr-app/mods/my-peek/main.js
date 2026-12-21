@@ -31,9 +31,11 @@ export default class Peek extends View {
     return agents().find((a) => a.address === addr)?.status ?? this.term()?.status ?? null;
   }
 
-  // A terminal as the Agents list names it: its hc name, else its program's title.
+  // A terminal as the Agents list names it: its hc name, else its program's title. One that hcs
+  // opened (label hcs) is shown by its parent's pane, which has the title.
   nameOf(k) {
-    const title = clean(panes().find((p) => p.terminal === k?.address)?.title);
+    const shown = k?.labels?.hcs ? k.parent : k?.address;
+    const title = clean(panes().find((p) => p.terminal === shown)?.title);
     return k?.name || title || k?.template || k?.program?.name || k?.address || "";
   }
 
