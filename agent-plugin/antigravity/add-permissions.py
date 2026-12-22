@@ -10,9 +10,12 @@ machine through `hc exec --on <m> -i -- python3 -`.
   its reviewer, and that reviewer asks before a message to another session. Yours: the
   `artifact-site` and `artifact-md` commands and every artifact-site MCP tool. The helper
   scripts of hc-find and diagram-design that this machine has, as `python3 ~/…` and with the
-  full path, since agents type either.
+  full path, since agents type either. `git` and `gh`.
 - Asking each time: whatever deletes a work on Yours or opens or closes access to one
   (`artifact-site visibility|share|revoke-share`, the matching MCP tools), and signing in or out.
+  For git and gh, what can't be taken back: a force push, `git reset --hard`, `git clean`,
+  deleting a repository or a release, changing a repository's settings, merging a pull request.
+  A rule matches the command's first words, so `git push origin main --force` isn't caught.
   In agy an ask rule beats an allow rule.
 
 Rules are only added; your own stay. Nothing happens where agy has never run (no
@@ -34,6 +37,8 @@ ALLOW = [
     "command(artifact-site)",
     "command(artifact-md)",
     "mcp(artifact-site/*)",
+    "command(git)",
+    "command(gh)",
 ]
 ASK = [
     "command(artifact-site visibility)",
@@ -48,6 +53,14 @@ ASK = [
     "mcp(artifact-site/artifact_site_collections_access)",
     "mcp(artifact-site/artifact_site_collections_delete)",
     "mcp(artifact-site/artifact_site_records_delete)",
+    "command(git push --force)",
+    "command(git push -f)",
+    "command(git reset --hard)",
+    "command(git clean)",
+    "command(gh repo delete)",
+    "command(gh repo edit)",
+    "command(gh release delete)",
+    "command(gh pr merge)",
 ]
 # Commands in ~/.local/bin that agents also type by path; allowed that way too where they exist.
 BIN = ["hc", "hcme"]
@@ -110,7 +123,7 @@ def main() -> None:
         f.write("\n")
     os.chmod(path + ".tmp", mode)
     os.replace(path + ".tmp", path)
-    print(f"agy: {len(added)} allow/ask rules added for hc, Yours and skill scripts ({path}).")
+    print(f"agy: {len(added)} allow/ask rules added for hc, Yours, skill scripts, git and gh ({path}).")
 
 
 if __name__ == "__main__":
