@@ -57,6 +57,18 @@ next change. Herdr's panels would then lose a Claude that runs over ssh (the ter
 program is ssh or a script), and miss its real finish later. That's a subagent's compaction
 (PreCompact gives the main transcript; agent_id only from Claude Code 2.1.326) or any compaction
 while background agents run after the turn.
+A compaction can also be over before a hook sees it: Claude writes the summary ahead of time,
+during an earlier turn, and later puts it in place in some 40 ms (the boundary says precomputed).
+Its working and done have both come by the time SessionStart runs (the hooks run async), so
+there's nothing left to clear. Then, if hc got that done no earlier than the compaction began
+and you'd seen every finish before it (herdr.seen one under the turn count), SessionStart
+raises herdr.seen to the turn count, as Herdr does when you look, and the done mark goes
+(Herdr's docs/labels.md: done while turn > herdr.seen). The phone waits 30 s for an unseen
+finish, so it stays quiet; the Mac's sound and toast, for a session outside the Bg group, have
+come already. PreCompact never does this: it also comes when Claude starts writing such a
+summary, which can be right after a turn, whose done you may not have seen.
+Each compaction between turns leaves a line in ~/.local/state/agent-note/compactions.log: the
+terminal's state in hc and what was done, since hc keeps no history of states.
 
 On a cluster compute node the terminal's hc runs on the login node. There the label goes
 through `ssh <login node>`: $HC_VIA, or Slurm's $SLURM_SUBMIT_HOST in an idev session.
@@ -129,7 +141,9 @@ def main():
         if own and not job and not event.get("agent_id") and (event.get("trigger") == "manual" or between_turns(path, after=name == "SessionStart")):
             began = start if name == "PreCompact" else compaction_began(path, start)
             if began is not None:
-                hush(own, wait=8.0 if name == "PreCompact" else 0, began=began)
+                after = name == "SessionStart"
+                did = hush(own, wait=0 if after else 8.0, began=began, after=after)
+                note_compaction(f"{own} {name} {event.get('session_id') or '-'}: {did}")
         return
     if name == "UserPromptSubmit" and own and not job:
         try:
@@ -1539,11 +1553,13 @@ def hushed(term):
     return os.path.join(tempfile.gettempdir(), f"agent-note-{os.getuid()}", "hushed-" + term.replace("/", "_"))
 
 
-def hush(term, wait, began):
+def hush(term, wait, began, after=False):
     """A compaction between turns: once Claude says working (up to wait seconds), clear the
     terminal's status, so its done comes after no working and Herdr takes it as seen. Only when
     the last finish was seen, and when the compaction (begun at time began) is what Claude says
-    working for; herdr.seen moves to the turn count the clearing makes."""
+    working for; herdr.seen moves to the turn count the clearing makes. after (SessionStart): a
+    compaction that is over already, whose done came with it, is marked seen instead. Returns
+    what it found and did, for the log."""
     end = time.time() + wait
     while True:
         t = terminal(term)
@@ -1551,24 +1567,46 @@ def hush(term, wait, began):
         if state == "working" or time.time() >= end:
             break
         time.sleep(1.0 if via() else 0.4)
-    if state != "working":
-        return
-    since = t.get("status_ms")  # when hc got the working: it stamps changes of state only
-    if isinstance(since, (int, float)) and since / 1000 < began - 10:
-        return  # working since before the compaction: nothing of its own to hush
+    if t is None:
+        return "no terminal"
+    since = t.get("status_ms")  # when hc got the state: it stamps changes of state only
     try:
         turn, seen = int(t.get("turn") or 0), int((t.get("labels") or {}).get("herdr.seen"))
     except (TypeError, ValueError):
-        return
+        return f"{state}, no turn or herdr.seen"
+    found = f"{state}, turn {turn}, seen {seen}"
+    if state != "working":
+        if not after or state not in ("done", "idle"):
+            return found
+        if not isinstance(since, (int, float)) or since / 1000 < began - 1:
+            return found + ", from before it"  # the last turn's: the compaction said nothing
+        if seen != turn - 1:
+            return found  # seen already, or a finish you haven't looked at, which keeps its mark
+        label(term, f"herdr.seen={turn}")
+        return found + ", marked seen"
+    if isinstance(since, (int, float)) and since / 1000 < began - 10:
+        return found + ", working from before it"  # nothing of its own to hush
     if seen < turn:
-        return  # a finish you haven't looked at: it keeps its mark
+        return found  # a finish you haven't looked at: it keeps its mark
     os.makedirs(os.path.dirname(hushed(term)), exist_ok=True)
     with open(hushed(term), "w") as f:
         json.dump({"title": (t.get("status") or {}).get("title") or ""}, f)
     if status("state=clear"):
         label(term, f"herdr.seen={turn + 1}")  # leaving working counts a turn
-    else:
-        os.remove(hushed(term))
+        return found + ", cleared"
+    os.remove(hushed(term))
+    return found + ", couldn't clear"
+
+
+def note_compaction(line):
+    """A line for the log of compactions between turns (see the top), with the time."""
+    path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "agent-note", "compactions.log")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write(f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {line}\n")
+    except OSError:
+        pass
 
 
 def unhush(term):
