@@ -43,14 +43,20 @@ function folder(cwd) {
   return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
 }
 
+// oh-my-pi's "π <state> <icon> <CODE>: <name>": a copy of my-projects/model.js OMP_HEAD and OMP_CARD.
+const OMP_HEAD = /^(?:\S+ )?π(?:: | \S(?: |$)|$)/u;
+const OMP_CARD = /^[^\x00-\x7f\s]{1,8} [A-Z0-9]{1,8}: (?=\S)/u;
+
 // A session's name, as the Agents list gives it: the title its agent set, when that says
 // something (Claude Code's session name, else its own short title for the conversation; a Codex
-// thread's name, the folder after " | " left out; agy's conversation name), else null. Claude
-// puts a spinner or a mark before its title; the name is what follows.
+// thread's name, the folder after " | " left out; agy's conversation name; an omp session's
+// name, without omp's π, state and card), else null. Claude puts a spinner or a mark before its
+// title; the name is what follows.
 function sessionName(p) {
   const prog = p.program?.name ?? "";
   let raw = String(p.title ?? "").trim();
   if (agentOf(p) === "codex") raw = raw.replace(/\s+\|\s+[^|]+$/, "");
+  else if (p.program?.key === "omp") raw = raw.replace(OMP_HEAD, "").replace(OMP_CARD, "").trim();
   const live = raw.replace(/^[^\p{L}\p{N}]+/u, "").trim();
   const telling = Boolean(live) && !/^[~/]|^[A-Za-z]:\\/.test(raw) && !live.includes("@") && live !== prog
     && live.toLowerCase() !== p.program?.key && live !== String(p.terminal ?? "").split("/").pop();

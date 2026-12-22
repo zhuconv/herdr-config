@@ -656,11 +656,22 @@ export function duration(ms) {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
+// oh-my-pi (omp) reports "π <state> <session name>": a spinner frame, ">" (your turn), "!"
+// (needs you) or ":" for the state, "π: <name>" with the state turned off, and maybe its
+// tui.titlePrefix marker before the π. A name omp generated, or carded after a /rename, reads
+// "<icon> <CODE>: <name>" (omp's utils/title-card.ts). Herdr shows the state itself, so only
+// the name stays. my-pane and agent-deck-overview carry a copy of these two.
+export const OMP_HEAD = /^(?:\S+ )?π(?:: | \S(?: |$)|$)/u;
+export const OMP_CARD = /^[^\x00-\x7f\s]{1,8} [A-Z0-9]{1,8}: (?=\S)/u;
+
 // Codex reports "session | workspace" as its terminal title. Only the session
 // belongs in conversation labels; keep pipes inside the session's own name.
 export function sessionTitle(a) {
   const raw = String(a?.title ?? "").trim();
-  return a?.program?.key === "codex" ? raw.replace(/\s+\|\s+[^|]+$/, "") : raw;
+  const key = a?.program?.key;
+  if (key === "codex") return raw.replace(/\s+\|\s+[^|]+$/, "");
+  if (key === "omp") return raw.replace(OMP_HEAD, "").replace(OMP_CARD, "").trim();
+  return raw;
 }
 
 // A conversation's name, as the Agents list gives it: a tab someone named, else the

@@ -13,7 +13,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, panes, terminals, spaces, run, shared, setShared, props, closeOverlay, theme, home } from "herdr";
-import { projectOf, noteStatus, starters, filedPane, attachedOf } from "./projects.js";
+import { projectOf, noteStatus, starters, filedPane, attachedOf, sessionTitle } from "./projects.js";
 
 const SWITCH = "my-tabs.switcher";
 // The left panel's projects (mods/my-projects); projects.js is a copy of its model.js.
@@ -137,7 +137,8 @@ export default class AgentSwitcher extends View {
       if (!a) return null;
       const on = address === picked;
       const tab = tabs.get(a.tab);
-      const title = clean(a.title);
+      // The session's own name, as the Agents list reads it (projects.js sessionTitle).
+      const title = clean(sessionTitle(a));
       const telling = title && title !== a.program?.name && !/^[~/]/.test(title) && !title.includes("@") && title.toLowerCase() !== a.program?.key;
       const name = telling ? title : tab?.named && !/^\d+$/.test(tab.name) ? tab.name : a.program?.name ?? "Agent";
       // A pane hcs attached: the attached terminal's notes and machine (projects.js attachedOf).

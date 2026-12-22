@@ -24,9 +24,14 @@ const waits = (s, k) => s === "idle" && bgRunning(k);
 const bgRunning = (k) => k?.records?.bg?.state === "working";
 const stateColor = (t, s) => (s === "waiting" ? t.waiting ?? t.muted ?? t.dim : t[s] ?? t.dim);
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
-// The agent's own title (Claude's chat name) when it says something, else its program.
+// oh-my-pi's "π <state> <icon> <CODE>: <name>": a copy of my-projects/model.js OMP_HEAD and OMP_CARD.
+const OMP_HEAD = /^(?:\S+ )?π(?:: | \S(?: |$)|$)/u;
+const OMP_CARD = /^[^\x00-\x7f\s]{1,8} [A-Z0-9]{1,8}: (?=\S)/u;
+const ownTitle = (a) => (a.program?.key === "omp" ? String(a.title ?? "").trim().replace(OMP_HEAD, "").replace(OMP_CARD, "") : a.title);
+// The agent's own title (Claude's chat name; an omp session's name) when it says something,
+// else its program.
 function chatName(a) {
-  const live = clean(a.title);
+  const live = clean(ownTitle(a));
   const telling = live && live !== a.program?.name && !/^[~/]|^[A-Za-z]:\\/.test(live) && !live.includes("@") && live.toLowerCase() !== a.program?.key;
   return telling ? live : a.program?.name || a.address;
 }
