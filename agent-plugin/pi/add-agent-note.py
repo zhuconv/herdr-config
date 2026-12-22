@@ -11,8 +11,9 @@ Not where another omp is on PATH.
 
 install.sh runs it here, and on another machine through `hc exec --on <m> -i python3 -`. It does
 nothing for an agent that has never run there (no agent folder), and nothing twice. A file of
-another kind in a link's place is moved aside first (<name>.bak-<time>). A running Pi or omp takes
-up the extension when it starts again, or at /reload.
+another kind in a link's place is moved aside first (<name>.bak-<time>). A running Pi takes up the
+extension at /reload or when it starts again; a running omp only when it starts again (its /reload
+leaves extensions as they were).
 """
 import os
 import time
@@ -37,14 +38,14 @@ def link(path, target):
     return True
 
 
-agents = (("Pi", os.environ.get("PI_CODING_AGENT_DIR") or os.path.join(home, ".pi/agent")),
-          ("omp", os.path.join(home, ".omp/agent")))
-for name, folder in agents:
+agents = (("Pi", os.environ.get("PI_CODING_AGENT_DIR") or os.path.join(home, ".pi/agent"), "at /reload"),
+          ("omp", os.path.join(home, ".omp/agent"), "when it starts again"))
+for name, folder, when in agents:
     if not os.path.isdir(folder):
         continue
     ext = os.path.join(folder, "extensions", "agent-note.js")
     if link(ext, source):
-        print(f"{name}: agent-note runs in its sessions ({ext}); one already running takes it up at /reload.")
+        print(f"{name}: agent-note runs in its sessions ({ext}); one already running takes it up {when}.")
 
 bun = os.path.join(home, ".bun/bin/omp")
 local = os.path.join(home, ".local/bin")
