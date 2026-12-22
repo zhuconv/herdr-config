@@ -101,6 +101,39 @@ class ArtifactSiteIntegrationTest(unittest.TestCase):
             self.assertIn("You may publish without being asked", gemini)
             self.assertTrue(gemini.endswith("\n# After\n\nStays.\n"), gemini[-60:])
 
+    def test_pi_and_omp(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp)
+            (home / ".pi/agent").mkdir(parents=True)
+            (home / ".omp/agent").mkdir(parents=True)
+            # Pi reads the first rule file it finds; omp its own, else ~/.agents/AGENTS.md.
+            (home / ".pi/agent/CLAUDE.md").write_text("# Mine\n", encoding="utf-8")
+            (home / ".agents").mkdir()
+            (home / ".agents/AGENTS.md").write_text("# Shared\n", encoding="utf-8")
+            env = {**os.environ, "HOME": str(home)}
+            for k in ("ARTIFACT_SITE_URL", "ARTIFACT_HUB_URL", "ARTIFACT_SITE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"):
+                env.pop(k, None)
+            r = subprocess.run(["python3", str(ADD_SCRIPT)], env=env, capture_output=True, text=True, check=True)
+            self.assertIn("Pi:", r.stdout)
+            self.assertIn("omp:", r.stdout)
+            mcp = str(home / ".local/bin/artifact-site-mcp")
+            pi = json.loads((home / ".pi/agent/mcp.json").read_text(encoding="utf-8"))
+            self.assertEqual(pi["mcpServers"]["artifact-site"], {"command": mcp, "args": [], "exposure": "direct"})
+            omp = json.loads((home / ".omp/agent/mcp.json").read_text(encoding="utf-8"))
+            self.assertEqual(omp["mcpServers"]["artifact-site"], {"command": mcp, "args": []})
+            self.assertTrue((home / ".pi/agent/CLAUDE.md").read_text(encoding="utf-8").startswith("# Mine\n\n# Unified Artifacts"))
+            self.assertFalse((home / ".pi/agent/AGENTS.md").exists())
+            self.assertIn("# Unified Artifacts", (home / ".agents/AGENTS.md").read_text(encoding="utf-8"))
+            self.assertFalse((home / ".omp/agent/AGENTS.md").exists())
+            self.assertFalse((home / ".claude.json").exists(), "nothing for an agent that isn't there")
+            r = subprocess.run(["python3", str(ADD_SCRIPT)], env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(r.stdout.strip(), "")
+            # With no rule file of its own: AGENTS.md.
+            (home / ".pi/agent/CLAUDE.md").unlink()
+            subprocess.run(["python3", str(ADD_SCRIPT)], env=env, capture_output=True, text=True, check=True)
+            self.assertIn("# Unified Artifacts", (home / ".pi/agent/AGENTS.md").read_text(encoding="utf-8"))
+            self.assertFalse((home / ".pi/agent/AGENTS.override.md").exists())
+
     def test_codex_tables_after_its_section_stay(self) -> None:
         # Its [mcp_servers.artifact-site] is rewritten in place: what follows it (other tables, a
         # comment above one, a sub-table of its own) stays, and a key past a blank line inside it goes.

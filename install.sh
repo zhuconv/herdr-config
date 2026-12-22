@@ -4,7 +4,7 @@
 # CLI's title command (its terminals take their conversation's name), the hc-workers and hc-find
 # skills (for Claude Code, Codex and the Antigravity CLI), hcme (the terminal's hc address), Claude Code's short command names (/ren, /u, /m, /st), the
 # status lines of Claude Code, Codex and the Antigravity CLI (and Codex's theme), Yours
-# (artifact-site) for all three, Claude Code's artifact-design skill in its Yours edition where
+# (artifact-site) for all five (with Pi and omp), Claude Code's artifact-design skill in its Yours edition where
 # the private submodule
 # agent-plugin/claude/builtin-skills is checked out, the shell layer for Herdr panes (herdr-shell/,
 # through its own install-mac), typort-link (Typort Desktop's port on every machine hc reaches, so

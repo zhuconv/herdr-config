@@ -1,16 +1,17 @@
-"""Wires Yours (artifact-site) across Claude Code, Codex and Antigravity (agy):
+"""Wires Yours (artifact-site) across Claude Code, Codex, Antigravity (agy), Pi and omp (oh-my-pi):
 
 - MCP server `artifact-site` pointing at ~/.local/bin/artifact-site-mcp (in ~/.claude.json,
-  ~/.codex/config.toml and ~/.gemini/config/mcp_config.json, each only where that agent's
-  config folder already exists).
+  ~/.codex/config.toml, ~/.gemini/config/mcp_config.json, ~/.pi/agent/mcp.json and
+  ~/.omp/agent/mcp.json, each only where that agent's config folder already exists).
 - Claude Code's ~/.claude/settings.json: denies the built-in claude.ai `Artifact` tool so
   sessions never fall back to account-locked claude.ai pages, turns off its claude.ai-only
   `artifact-capabilities` and built-in `artifact-diagramming` skills (`skillOverrides`; diagrams
   use `diagram-design` across all three agents), and allows `mcp__artifact-site__*`,
   `Bash(artifact-site:*)` and `Bash(artifact-md:*)`.
 - The Unified Artifacts section (when to publish without being asked, and how) in
-  ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md and ~/.gemini/GEMINI.md (where each agent's folder
-  exists; agy reads that one as a global rule file).
+  ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md (agy reads that one as a global
+  rule file), and Pi's and omp's global rule file (~/.pi/agent/AGENTS.md, ~/.omp/agent/AGENTS.md),
+  where each agent's folder exists.
 
 install.sh runs it here, and on another machine through `hc exec --on <m> -i -- python3 -`.
 Idempotent: leaves a <file>.bak-<time> copy only when a file actually changes, and stores no
@@ -55,7 +56,7 @@ def _rule_block(base_url: str) -> str:
     # prompt, as extracted by Piebald-AI/claude-code-system-prompts), in our own words.
     return f"""{MARKER}
 
-An artifact is a page published to Yours ({where}): one library shared by Claude (every `/auth` account), Codex and Antigravity (`agy`), signed in through `~/.config/artifact-site`. Claude's built-in `Artifact` tool is off; never publish to claude.ai.
+An artifact is a page published to Yours ({where}): one library shared by Claude (every `/auth` account), Codex, Antigravity (`agy`), Pi and omp, signed in through `~/.config/artifact-site`. Claude's built-in `Artifact` tool is off; never publish to claude.ai.
 
 **You may publish without being asked**, as the built-in Artifact tool does: a new work starts private to the user and leaves them a page ready to share.
 - When a page would be clearer than terminal text, publish it, for example a diagram, a chart, or a research report you were asked for, with its sources. Give the link and keep the chat reply to a few lines of what it found.
@@ -253,11 +254,55 @@ def setup_antigravity(block: str) -> None:
         print("agy: artifact-site configured in " + ", ".join(changed))
 
 
+def _rule_file(folder: str, names: tuple[str, ...], default: str) -> str:
+    """The rule file an agent reads in a folder: the first of names there, else default."""
+    for name in names:
+        if os.path.exists(os.path.join(folder, name)):
+            return os.path.join(folder, name)
+    return os.path.join(folder, default)
+
+
+def _setup_pi_like(label: str, folder: str, desired: dict, rule_file: str, block: str) -> None:
+    changed: list[str] = []
+    mcp_path = os.path.join(folder, "mcp.json")
+    mcp_cfg = _load_json(mcp_path)
+    if mcp_cfg.get("mcpServers", {}).get("artifact-site") != desired:
+        mcp_cfg.setdefault("mcpServers", {})["artifact-site"] = desired
+        _save_json(mcp_path, mcp_cfg, 0o644)
+        changed.append(mcp_path)
+    if _ensure_rule_section(rule_file, block):
+        changed.append(rule_file)
+    if changed:
+        print(f"{label}: artifact-site configured in " + ", ".join(changed))
+
+
+def setup_pi(block: str) -> None:
+    # Pi reads the first of these in its folder. Its MCP tools are hidden behind its code mode
+    # unless exposed directly, as the other agents have theirs.
+    folder = os.environ.get("PI_CODING_AGENT_DIR") or os.path.join(HOME, ".pi", "agent")
+    if os.path.isdir(folder):
+        rules = _rule_file(folder, ("AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"), "AGENTS.md")
+        _setup_pi_like("Pi", folder, {"command": MCP_CMD, "args": [], "exposure": "direct"}, rules, block)
+
+
+def setup_omp(block: str) -> None:
+    # omp reads one global rule file, its own first, else ~/.agent(s)/AGENTS.md: the section goes in
+    # the one it reads.
+    folder = os.path.join(HOME, ".omp", "agent")
+    if os.path.isdir(folder):
+        own = os.path.join(folder, "AGENTS.md")
+        shared = [p for p in (os.path.join(HOME, ".agent", "AGENTS.md"), os.path.join(HOME, ".agents", "AGENTS.md")) if os.path.exists(p)]
+        rules = own if os.path.exists(own) or not shared else shared[0]
+        _setup_pi_like("omp", folder, {"command": MCP_CMD, "args": []}, rules, block)
+
+
 def main() -> None:
     block = _rule_block(_configured_base())
     setup_claude(block)
     setup_codex(block)
     setup_antigravity(block)
+    setup_pi(block)
+    setup_omp(block)
 
 
 if __name__ == "__main__":
