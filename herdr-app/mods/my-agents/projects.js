@@ -269,7 +269,7 @@ export function focusedPill(projects, unsorted, unsortedKey) {
 
 // The agent programs: Herdr's own list (menu: the + menu keeps the last one it got, in shared
 // "new-menu.agents"), and these.
-export const agentKeys = (menu) => new Set(["claude", "codex", "antigravity", "gemini", "opencode", "pi",
+export const agentKeys = (menu) => new Set(["claude", "codex", "antigravity", "gemini", "opencode", "pi", "omp",
   ...Object.values(menu ?? {}).flat().filter((p) => p?.agent && p.key).map((p) => p.key)]);
 
 // A pane running an agent, including one that reports no status, such as `claude attach` to a
@@ -665,6 +665,16 @@ export function duration(ms) {
 export const OMP_HEAD = /^(?:\S+ )?π(?:: | \S(?: |$)|$)/u;
 export const OMP_CARD = /^[^\x00-\x7f\s]{1,8} [A-Z0-9]{1,8}: (?=\S)/u;
 
+// Pi reports "π - <session name> - <folder>", or "π - <folder>" while the session has no name
+// (pi's interactive-mode.js updateTerminalTitle): the name alone, or none. my-pane and
+// agent-deck-overview carry a copy.
+export function piName(title) {
+  const m = /^π - (.*)$/su.exec(String(title ?? "").trim());
+  if (!m) return String(title ?? "").trim();
+  const i = m[1].lastIndexOf(" - ");
+  return i < 0 ? "" : m[1].slice(0, i).trim();
+}
+
 // Codex reports "session | workspace" as its terminal title. Only the session
 // belongs in conversation labels; keep pipes inside the session's own name.
 export function sessionTitle(a) {
@@ -672,6 +682,7 @@ export function sessionTitle(a) {
   const key = a?.program?.key;
   if (key === "codex") return raw.replace(/\s+\|\s+[^|]+$/, "");
   if (key === "omp") return raw.replace(OMP_HEAD, "").replace(OMP_CARD, "").trim();
+  if (key === "pi") return piName(raw);
   return raw;
 }
 

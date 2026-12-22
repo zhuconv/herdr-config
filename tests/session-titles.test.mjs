@@ -45,6 +45,15 @@ for (const file of ['my-projects/model.js', 'my-tabs/projects.js', 'my-agents/pr
     assert.equal(nameOf(agent('omp', omp), automatic), 'oh-my-pi');
     assert.equal(nameOf(agent('π > 🧪 FLAKY: Fix', claude), automatic), 'π > 🧪 FLAKY: Fix', 'only omp titles change');
   });
+  test(`${file}: a pi session's name leaves out pi's π and folder`, () => {
+    const pi = { key: 'pi', name: 'Pi', agent: true };
+    assert.equal(nameOf(agent('π - parser-cleanup - web-app', pi), automatic), 'parser-cleanup');
+    assert.equal(nameOf(agent('π - fix - the parser - web-app', pi), automatic), 'fix - the parser', 'a name with " - " keeps it');
+    assert.equal(nameOf(agent('π - web-app', pi), automatic), 'Pi', 'no name yet: the program, not the folder');
+    assert.equal(nameOf(agent('π - web-app', pi), { name: 'review', named: true }), 'review', 'a tab someone named');
+    assert.equal(nameOf(agent('pi', pi), automatic), 'Pi');
+    assert.equal(nameOf(agent('π - parser - web-app', claude), automatic), 'π - parser - web-app', 'only pi titles change');
+  });
   test(`${file}: tab and project rows use the session name`, () => {
     const spaces = [{ id: 's1', index: 1, machine: null, tabs: [{ ...automatic, id: 'tb1', index: 1 }] }];
     const panes = [{ pane: 'p1', tab: 'tb1', terminal: 't43', title: '⠧ c-logo | web-app', program: codex, cwd: '/work/web-app' }];

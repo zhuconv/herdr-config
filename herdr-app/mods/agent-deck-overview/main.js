@@ -27,8 +27,16 @@ const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
 // oh-my-pi's "π <state> <icon> <CODE>: <name>": a copy of my-projects/model.js OMP_HEAD and OMP_CARD.
 const OMP_HEAD = /^(?:\S+ )?π(?:: | \S(?: |$)|$)/u;
 const OMP_CARD = /^[^\x00-\x7f\s]{1,8} [A-Z0-9]{1,8}: (?=\S)/u;
-const ownTitle = (a) => (a.program?.key === "omp" ? String(a.title ?? "").trim().replace(OMP_HEAD, "").replace(OMP_CARD, "") : a.title);
-// The agent's own title (Claude's chat name; an omp session's name) when it says something,
+// Pi's "π - <name> - <folder>" ("π - <folder>" before it has a name): a copy of my-projects/model.js piName.
+function piName(title) {
+  const m = /^π - (.*)$/su.exec(String(title ?? "").trim());
+  if (!m) return String(title ?? "").trim();
+  const i = m[1].lastIndexOf(" - ");
+  return i < 0 ? "" : m[1].slice(0, i).trim();
+}
+const ownTitle = (a) => (a.program?.key === "omp" ? String(a.title ?? "").trim().replace(OMP_HEAD, "").replace(OMP_CARD, "")
+  : a.program?.key === "pi" ? piName(a.title) : a.title);
+// The agent's own title (Claude's chat name; an omp or pi session's name) when it says something,
 // else its program.
 function chatName(a) {
   const live = clean(ownTitle(a));

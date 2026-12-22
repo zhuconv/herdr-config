@@ -46,17 +46,25 @@ function folder(cwd) {
 // oh-my-pi's "π <state> <icon> <CODE>: <name>": a copy of my-projects/model.js OMP_HEAD and OMP_CARD.
 const OMP_HEAD = /^(?:\S+ )?π(?:: | \S(?: |$)|$)/u;
 const OMP_CARD = /^[^\x00-\x7f\s]{1,8} [A-Z0-9]{1,8}: (?=\S)/u;
+// Pi's "π - <name> - <folder>" ("π - <folder>" before it has a name): a copy of my-projects/model.js piName.
+function piName(title) {
+  const m = /^π - (.*)$/su.exec(String(title ?? "").trim());
+  if (!m) return String(title ?? "").trim();
+  const i = m[1].lastIndexOf(" - ");
+  return i < 0 ? "" : m[1].slice(0, i).trim();
+}
 
 // A session's name, as the Agents list gives it: the title its agent set, when that says
 // something (Claude Code's session name, else its own short title for the conversation; a Codex
 // thread's name, the folder after " | " left out; agy's conversation name; an omp session's
-// name, without omp's π, state and card), else null. Claude puts a spinner or a mark before its
+// name, without omp's π, state and card; a pi session's name, without pi's π and folder), else null. Claude puts a spinner or a mark before its
 // title; the name is what follows.
 function sessionName(p) {
   const prog = p.program?.name ?? "";
   let raw = String(p.title ?? "").trim();
   if (agentOf(p) === "codex") raw = raw.replace(/\s+\|\s+[^|]+$/, "");
   else if (p.program?.key === "omp") raw = raw.replace(OMP_HEAD, "").replace(OMP_CARD, "").trim();
+  else if (p.program?.key === "pi") raw = piName(raw);
   const live = raw.replace(/^[^\p{L}\p{N}]+/u, "").trim();
   const telling = Boolean(live) && !/^[~/]|^[A-Za-z]:\\/.test(raw) && !live.includes("@") && live !== prog
     && live.toLowerCase() !== p.program?.key && live !== String(p.terminal ?? "").split("/").pop();
