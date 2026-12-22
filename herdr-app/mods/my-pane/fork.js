@@ -8,9 +8,13 @@
 //   it to a copy, as agy advises ("Conversation already open … Use /fork to continue here
 //   separately"), and `/rename <name> (fork)` names the copy. Nothing is renamed before agy says
 //   "Forked conversation.": until then the copy still shows the conversation itself.
+// - Pi: `pi --fork <session>`, a new session in the conversation's folder; `/name <name> (fork)` is
+//   typed into the copy once its box shows.
+// - omp: `omp --fork <session>`; `/rename <name> (fork)` is typed into the copy (omp cards the name
+//   with a model call, so it shows a few seconds later).
 // The copy keeps the flags that set how the session runs: model, permissions, sandbox, a session's
 // own settings (my-tabs reopen.js keeps the same when an agent starts again).
-// Claude's session comes from Claude Code's own records (FIND), Codex's and agy's from the labels
+// Claude's session comes from Claude Code's own records (FIND), Codex's, agy's, Pi's and omp's from the labels
 // the hook (agent-plugin/shared/agent-note) puts on the pane, checked against their records, and
 // for Codex from the thread name its title shows (SAVED). A conversation the pane only shows,
 // running on another host (a cluster compute node, reached through ssh or idev), is copied on
@@ -18,14 +22,16 @@
 // Pure but FIND and SAVED, scripts for exec (node test: .dev/test/fork.test.mjs).
 
 // The agent a pane shows, by what the agent reports (OSC 7501 `app`, which reaches the pane through
-// ssh too), else by the pane's program: "claude", "codex", "agy" or null.
+// ssh too), else by the pane's program: "claude", "codex", "agy", "pi", "omp" or null.
 export function agentOf(p) {
   const app = String(p?.app ?? "").toLowerCase();
   if (app.includes("claude")) return "claude";
   if (app.includes("codex")) return "codex";
   if (app.includes("antigravity")) return "agy";
+  if (app === "pi" || app === "omp") return app;
   const key = p?.program?.key;
-  return key === "claude" ? "claude" : key === "codex" ? "codex" : key === "antigravity" ? "agy" : null;
+  return key === "claude" ? "claude" : key === "codex" ? "codex" : key === "antigravity" ? "agy"
+    : key === "pi" || key === "omp" ? key : null;
 }
 
 // Which session a pane's foreground program (`hc get`: foreground.argv) shows: { attach: <x> }
@@ -94,6 +100,8 @@ const FLAGS = {
   claude: { pair: ["--model", "--permission-mode", "--settings"], single: ["--dangerously-skip-permissions"] },
   codex: { pair: ["-m", "--model", "-s", "--sandbox", "-a", "--ask-for-approval", "-p", "--profile", "-c", "--config"], single: ["--full-auto", "--dangerously-bypass-approvals-and-sandbox"] },
   agy: { pair: ["--model", "--mode", "--effort", "--settings"], single: ["--dangerously-skip-permissions", "--sandbox"] },
+  pi: { pair: ["-t", "--tools"], single: [] },
+  omp: { pair: ["--approval-mode", "--tools"], single: ["--auto-approve"] },
 };
 
 // The flags in an agent's own command line (`hc get`: foreground.argv, exact, unlike ps) that its
@@ -124,17 +132,18 @@ export function forkArgv(found) {
   const flags = found.flags ?? [];
   if (found.kind === "codex") return ["codex", "fork", "--no-daemon", "-c", "check_for_update_on_startup=false", ...flags, found.session];
   if (found.kind === "agy") return ["agy", "--conversation", found.session, ...flags];
+  if (found.kind === "pi" || found.kind === "omp") return [found.kind, "--fork", found.session, ...flags];
   const name = forkName(found.name);
   return ["claude", "--resume", found.session, "--fork-session", ...(name ? ["-n", name] : []), ...flags];
 }
 
 // What is typed into the copy once it runs, in order, each once its box shows empty: agy's /fork,
-// then the copy's name for Codex and agy (none without a name to give). `took` says how a line
-// shows it took: "forked" (agy answers "Forked conversation."), "named" (the copy's title, or
-// agy's answer, shows the name).
+// then the copy's name for Codex, agy, Pi (/name) and omp (none without a name to give). `took`
+// says how a line shows it took: "forked" (agy answers "Forked conversation."), "named" (the
+// copy's title, or agy's answer, shows the name).
 export function forkSteps(kind, name) {
   const fork = forkName(name);
-  const rename = fork && kind !== "claude" ? [{ line: `/rename ${fork}`, took: "named", name: fork }] : [];
+  const rename = fork && kind !== "claude" ? [{ line: `${kind === "pi" ? "/name" : "/rename"} ${fork}`, took: "named", name: fork }] : [];
   return kind === "agy" ? [{ line: "/fork", took: "forked" }, ...rename] : rename;
 }
 
@@ -157,11 +166,28 @@ export function boxOf(screen) {
 /** What an empty Codex box shows (agent-note's CODEX_HINTS). */
 const CODEX_HINTS = ["Ask Codex to do anything", "Ask a follow-up question"];
 
+/** Pi's box and omp's (its band shape): as my-tabs rename.js piBoxOf and ompBoxOf read them. */
+export function piBoxOf(screen) {
+  const lines = String(screen ?? "").split("\n");
+  const rules = [];
+  for (let i = lines.length - 1; i >= 0 && rules.length < 2; i--) if (/^\s*─{4,}\s*$/.test(lines[i])) rules.push(i);
+  return rules.length < 2 ? null : lines.slice(rules[1] + 1, rules[0]).join("\n");
+}
+export function ompBoxOf(screen) {
+  const lines = String(screen ?? "").split("\n").filter((l) => l.trim()).slice(-3);
+  const row = lines.reverse().find((l) => l.trimStart().startsWith("╰─"));
+  if (row === undefined) return null;
+  const rest = row.trimStart().slice(2);
+  return /^\s{2,}(?:\S+\s+){0,3}to (?:change thinking effort|see \d+ running agents?)\s*$/.test(rest) ? "" : rest.trim();
+}
+
 /** Whether the agent's box shows on this screen and holds nothing, so a line typed now is the
  *  only thing sent. An empty box may show a hint: agy's mode ("Auto mode: … (shift+tab to
  *  cycle)"), Claude's example (`Try "…"`), Codex's CODEX_HINTS. Codex's box is its last › line
  *  among the screen's last lines (a dialog or menu hides it, and marks its rows with › too). */
 export function boxReady(kind, screen) {
+  if (kind === "pi") return piBoxOf(screen)?.trim() === "";
+  if (kind === "omp" && ompBoxOf(screen) !== null) return ompBoxOf(screen) === "";
   if (kind === "codex") {
     const lines = String(screen ?? "").split("\n").filter((l) => l.trim()).slice(-8);
     const box = lines.reverse().find((l) => l.trimStart().startsWith("›"));
@@ -212,15 +238,17 @@ export function codexTitleName(title) {
   return i < 0 ? "" : s.slice(0, i).replace(/^[^\p{L}\p{N}]+/u, "").trim();
 }
 
-// The conversation to copy, as the pane's machine records it, for python3 -c: argv kind ("codex"
-// or "agy"), the id the pane's label names ("-" for none), and for Codex the thread name its title
-// shows (codexTitleName). Prints "<id>\t<folder>" (the folder: Codex's record of it, else empty),
-// or nothing when there's none.
+// The conversation to copy, as the pane's machine records it, for python3 -c: argv kind ("codex",
+// "agy", "pi" or "omp"), the id the pane's label names ("-" for none), and for Codex the thread name
+// its title shows (codexTitleName). Prints "<id>\t<folder>" (the folder: Codex's, Pi's or omp's
+// record of it, else empty), or nothing when there's none.
 // The label alone can't be trusted: the hook labels the terminal, and a Codex that hands its
 // session to Codex's shared background server (started without --no-daemon) never labels it, so
 // the label of an agent that ran in the terminal before stays. Seen 2026-12-14: a Claude quit at
 // once, then such a Codex, and `codex fork` got the Claude's id ("No saved session found").
 // - agy: the label's conversation, if agy keeps it (conversations/<id>.db).
+// - Pi and omp: the label's session, if it keeps its file (~/.pi/agent/sessions/<folder>/<time>_<id>.jsonl,
+//   ~/.omp/agent/sessions/…: its "session" line holds the folder; omp writes a "title" line first).
 // - Codex: the label's thread, if Codex keeps it (sessions/<y>/<m>/<d>/rollout-<time>-<id>.jsonl,
 //   a resumed one adds _<n>) and the title doesn't name another thread; else the thread named in
 //   the title (Codex's index, session_index.jsonl): one being written now first, then the latest,
@@ -232,6 +260,23 @@ isid = lambda t: re.fullmatch(r"[0-9A-Fa-f][0-9A-Fa-f-]{7,}", t or "") is not No
 if kind == "agy":
     if isid(tid) and os.path.isfile(os.path.expanduser("~/.gemini/antigravity-cli/conversations/%s.db" % tid)):
         print(tid + "\t")
+    sys.exit()
+if kind in ("pi", "omp"):
+    root = os.environ.get("PI_CODING_AGENT_DIR") if kind == "pi" else None
+    root = os.path.join(root or os.path.expanduser("~/.%s/agent" % kind), "sessions")
+    found = glob.glob(os.path.join(root, "*", "*_%s.jsonl" % tid)) if isid(tid) else []
+    for f in sorted(found, key=os.path.getmtime, reverse=True)[:1]:
+        cwd = ""
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for _, line in zip(range(4), fh):
+                    d = json.loads(line)
+                    if isinstance(d, dict) and d.get("type") == "session":
+                        cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else ""
+                        break
+        except (OSError, ValueError):
+            pass
+        print(tid + "\t" + cwd.replace("\t", " ").replace("\n", " "))
     sys.exit()
 if kind != "codex":
     sys.exit()

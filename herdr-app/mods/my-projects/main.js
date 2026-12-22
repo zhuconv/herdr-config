@@ -2,7 +2,7 @@
 // machine; a conversation (an agent) belongs to the project holding the directory it runs
 // in or its nearest parent, else it waits in Unsorted. A group shows a pill per directory,
 // folded until clicked; an open pill's path has a + that starts an agent in that directory
-// (Claude, Codex or Antigravity: a menu). Click a project's row to fold or unfold it; the + at
+// (Claude, Codex, Antigravity, Pi or oh-my-pi: a menu). Click a project's row to fold or unfold it; the + at
 // its right makes a new directory for it (on any machine: made there, added to the project, the
 // agent picked there started in it). ⌥1–⌥9 show a
 // project's tabs in the tab bar (mods/my-tabs, grouped by these directories), as does focusing
@@ -202,6 +202,8 @@ const OFFER = [
   { key: "claude", name: "Claude Code", run: ["claude"], icon: "icons/claude.svg", tint: false },
   { key: "codex", name: "Codex", run: ["codex", "--no-daemon"], icon: "icons/codex.svg", tint: false },
   { key: "antigravity", name: "Antigravity", run: ["agy"], icon: "icons/antigravity.svg", tint: false },
+  { key: "pi", name: "Pi", run: ["pi"], icon: "icons/pi.svg", tint: true },
+  { key: "omp", name: "oh-my-pi", run: ["omp"], icon: "icons/omp.svg", tint: true },
 ];
 const AGENT = "my-projects.agent"; // the key of the agent picked last
 // Herdr's last word on each machine's agents (knownAgents: name, icon, `run`, installed), as its
@@ -684,7 +686,7 @@ export default class Projects extends View {
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(shortPath(pl.path, homeOf(pl.machine))))
       .child(div().id(`new-${hash(pl.key)}`).size(20).flex_none().rounded(5).flex().items_center().justify_center()
         .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip(agentsRunOn(pl.machine) ? "New session here: Claude, Codex or Antigravity" : `New terminal here (agents can't run on ${pl.machine}'s login node)`)
+        .tooltip(agentsRunOn(pl.machine) ? "New session here: Claude, Codex, Antigravity, Pi or oh-my-pi" : `New terminal here (agents can't run on ${pl.machine}'s login node)`)
         .on_click(() => newSession(pl)).child(svg(chrome("plus")).size(12)));
   }
 

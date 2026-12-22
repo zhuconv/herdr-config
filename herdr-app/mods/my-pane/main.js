@@ -122,7 +122,9 @@ async function startFork(p, cx) {
     const [session, cwd] = String(r.stdout ?? "").trim().split("\t");
     if (!session) return kind === "codex"
       ? "Codex hasn't said which conversation this is, and its title names no thread yet. It says so after its first message here, if it was started with --no-daemon (the codex command in Herdr's terminals adds it)."
-      : "Antigravity hasn't said which conversation this is yet. Send it a message, then fork.";
+      : kind === "pi" || kind === "omp"
+        ? `${kind === "pi" ? "Pi" : "oh-my-pi"} hasn't saved this session yet, or runs without Herdr's extension (agent-note). Send it a message, then fork.`
+        : "Antigravity hasn't said which conversation this is yet. Send it a message, then fork.";
     openBeside(p, forkArgv({ kind, session, flags: keptFlags(kind, fg.argv) }), cwd || at?.cwd || fg.cwd || where.here, where.via);
   }
   const copy = await appeared(cx, p.tab, before);
@@ -202,13 +204,15 @@ async function readyFor(cx, terminal, kind) {
   return null;
 }
 
-// Whether a line being typed (`typing`: type's promise) took within 15 s: agy answered /fork, or
-// the copy shows its new name. Not when hc couldn't type it.
+// Whether a line being typed (`typing`: type's promise) took within 15 s (omp: 45 s, as it asks a
+// model for the name's card): agy answered /fork, or the copy shows its new name. Not when hc
+// couldn't type it.
 async function took(cx, terminal, step, before, typing) {
   const had = forks(before);
   let failed = false;
   typing.then((ok) => { failed = !ok; });
-  for (let i = 0; i < 30; i++) {
+  const kind = agentOf(panes().find((x) => x.terminal === terminal));
+  for (let i = 0; i < (kind === "omp" ? 90 : 30); i++) {
     await cx.sleep(500);
     const pane = panes().find((x) => x.terminal === terminal);
     if (failed || !pane) return false;

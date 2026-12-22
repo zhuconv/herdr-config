@@ -1,6 +1,6 @@
 #!/bin/bash
 # Sets this Mac's Herdr up like the others: keys, the my-main layout, the mods, the theme,
-# the Claude Code (and Codex, and Antigravity CLI) hook behind the ⌃Tab cards, the Antigravity
+# the Claude Code (and Codex, Antigravity CLI, Pi and omp) hook behind the ⌃Tab cards, the Antigravity
 # CLI's title command (its terminals take their conversation's name), the hc-workers and hc-find
 # skills (for Claude Code, Codex and the Antigravity CLI), hcme (the terminal's hc address), Claude Code's short command names (/ren, /u, /m, /st), the
 # status lines of Claude Code, Codex and the Antigravity CLI (and Codex's theme), Yours
@@ -14,7 +14,7 @@
 # ~/.config/herdr-app.backup-<time>/ (paths relative to your home folder).
 #
 #   ./install.sh --remote <machine>   (a machine from `hc machine ls`)
-# puts the hook on that machine, so Claude, Codex and Antigravity (agy) sessions running there in
+# puts the hook on that machine, so Claude, Codex, Antigravity (agy), Pi and omp sessions running there in
 # Herdr terminals fill their ⌃Tab cards too (codex there runs --no-daemon in them, and Codex is
 # asked to trust the hook; agy's terminals take their conversation's name). It also brings agy
 # itself where it's missing (its first start asks to sign in), the hc-workers and hc-find skills,
@@ -136,6 +136,9 @@ if [ "${1:-}" = "--remote" ]; then
   hc exec --on "$m" -i -- python3 - "$model" <agent-plugin/antigravity/add-server-settings.py
   hc exec --on "$m" -- mkdir -p .local/share/agent-note
   send .local/share/agent-note/codex.sh agent-plugin/codex/codex.sh
+  # Pi's and omp's extension, linked into their folders where they have run.
+  send .local/share/agent-note/agent-note.js agent-plugin/pi/agent-note.js
+  hc exec --on "$m" -i -- python3 - <agent-plugin/pi/add-agent-note.py
   send .local/bin/codex-hooks-trust agent-plugin/codex/codex-hooks-trust
   hc exec --on "$m" -- chmod +x .local/bin/codex-hooks-trust
   hc exec --on "$m" -- sh -c "$ADD_RC" sh "$RC_LINE"
@@ -397,10 +400,13 @@ fi
 # PermissionRequest (added once, never twice). Codex: the same hook, trusted (only where Codex has run, ~/.codex).
 # Antigravity CLI: the same hook, and agent-note as its title command (only where agy has run),
 # its edit guard, and allow rules for what our skills run (hc, Yours, skill scripts).
-# All three share one Yours (artifact-site) MCP and rules configuration.
+# Pi and omp: an extension that runs it (only where each has run), and omp in ~/.local/bin, where
+# only the shell's startup file puts it on PATH, so hc finds it.
+# All share one Yours (artifact-site) MCP and rules configuration.
 python3 agent-plugin/claude/add-agent-note.py
 python3 agent-plugin/codex/add-agent-note.py
 python3 agent-plugin/antigravity/add-agent-note.py
+python3 agent-plugin/pi/add-agent-note.py
 python3 agent-plugin/antigravity/add-edit-guard.py
 python3 agent-plugin/antigravity/add-permissions.py
 python3 agent-plugin/shared/add-artifact-site.py

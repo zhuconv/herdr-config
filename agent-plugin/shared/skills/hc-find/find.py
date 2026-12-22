@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Find one of the user's Claude, Codex or agy (Antigravity CLI) sessions by its name, through hc,
-and read it.
+"""Find one of the user's Claude, Codex, agy (Antigravity CLI), Pi or omp (oh-my-pi) sessions by its
+name, through hc, and read it.
 
   find.py <name>               where it is: hc address, state, folder, session id, transcript
   find.py <name> --read [N]    and its last N turns from the transcript, text only (default 5)
@@ -82,7 +82,7 @@ def clean(s):
 
 
 def kind(t):
-    """claude-code, codex, antigravity (agy), or the program's name."""
+    """claude-code, codex, antigravity (agy), pi, omp, or the program's name."""
     argv = (t.get("foreground") or {}).get("argv") or t.get("argv") or ["?"]
     return (t.get("status") or {}).get("app") or os.path.basename(argv[0])
 
@@ -91,11 +91,37 @@ def is_agy(k):
     return "antigravity" in k or k == "agy"
 
 
+def pi_kind(k):
+    """"pi" or "omp" for those two agents (they keep sessions alike), else None."""
+    return k if k in ("pi", "omp") else None
+
+
+# omp titles its terminal "π <state> <icon> <CODE>: <name>"; Pi "π - <name> - <folder>", or
+# "π - <folder>" while the session has no name (as Herdr's mods read them, my-projects model.js).
+OMP_HEAD = re.compile(r"^(?:\S+ )?π(?:: | \S(?: |$)|$)")
+OMP_CARD = re.compile(r"^[^\x00-\x7f\s]{1,8} [A-Z0-9]{1,8}: (?=\S)")
+
+
+def pi_name(raw):
+    m = re.match(r"^π - (.*)$", raw, re.S)
+    if not m:
+        return raw
+    head, sep, _ = m.group(1).rpartition(" - ")
+    return head.strip() if sep else ""
+
+
 def title(t):
     """The session's own name: Claude Code's and agy's terminal title; Codex's is "session | workspace"."""
     raw = str(t.get("title") or "").strip()
     if "codex" in kind(t):
         raw = re.sub(r"\s+\|\s+[^|]+$", "", raw)
+    elif kind(t) == "omp":
+        raw = OMP_CARD.sub("", OMP_HEAD.sub("", raw)).strip()
+        # An unnamed session's title is its folder's name.
+        if raw == os.path.basename(((t.get("labels") or {}).get("note.cwd") or t.get("cwd") or "").rstrip("/")):
+            raw = ""
+    elif kind(t) == "pi":
+        raw = pi_name(raw)
     raw = clean(raw)
     # A shell's title (a folder, user@host:folder) or the address names nothing.
     return "" if re.match(r"^[~/]|^\S+@\S+:", raw) or raw == t["address"].split("/")[-1] else raw
@@ -299,11 +325,42 @@ def agy_probe(home, a):
     return out
 
 
+def pi_session(home, k, sid, cwd, title):
+    """A Pi or omp session's id and file (~/.pi/agent/sessions or ~/.omp/agent/sessions, a folder for
+    each working folder, <time>_<id>.jsonl): by id (the agent-note extension's note.session), else
+    the newest of that folder whose name is the title the terminal shows. Its first lines name its
+    folder ("session"), and omp's first one its title ("title")."""
+    root = (os.environ.get("PI_CODING_AGENT_DIR") if k == "pi" else None) or home + "/.%s/agent" % k
+    if sid:
+        found = glob.glob(root + "/sessions/*/*_%s.jsonl" % re.sub(r"[^A-Za-z0-9-]", "", sid))
+        return sid, newest(found)
+    for p in sorted(glob.glob(root + "/sessions/*/*.jsonl"), key=os.path.getmtime, reverse=True)[:40]:
+        head = {}
+        try:
+            with open(p, errors="replace") as f:
+                for _, line in zip(range(3), f):
+                    d = json.loads(line)
+                    head.setdefault(d.get("type"), d)
+        except (OSError, ValueError):
+            continue
+        name = OMP_CARD.sub("", str((head.get("title") or {}).get("title") or "")).strip()
+        if (head.get("session") or {}).get("cwd") == cwd and (not title or name == title or k == "pi"):
+            return str(head["session"].get("id") or ""), p
+    return "", ""
+
+
 def probe(a):
     """Its session id, folder and transcript: from what hc knows (a: the hook's note.session),
     else from the agent's own records on this machine."""
     home, k = os.path.expanduser("~"), a["kind"]
     sid, cwd, title, path = a.get("session") or "", a.get("cwd") or "", a.get("title") or "", ""
+    if pi_kind(k):
+        sid, path = pi_session(home, k, sid, cwd, title)
+        out = {"session": sid, "cwd": cwd, "transcript": path}
+        if path:
+            st = os.stat(path)
+            out.update(size=st.st_size, mtime=st.st_mtime)
+        return out
     if is_agy(k):
         out = agy_probe(home, a)
         path = out["transcript"]
@@ -338,11 +395,24 @@ def turns(path, n, offset):
     compactions (CHECKPOINT) show where they came."""
     codex = os.path.basename(path).startswith("rollout-")
     agy = os.path.basename(path) in ("transcript_full.jsonl", "transcript.jsonl") or path.endswith(".db")
+    pi = next((k for k in ("pi", "omp") if "/.%s/agent/sessions/" % k in path), None) or (
+        "pi" if re.search(r"/sessions/[^/]+/[0-9T:.-]+Z_[0-9a-f-]{36}\.jsonl$", path) else None)
     msgs, steps = [], 0
     for d in records(path):
         role = text = None
         ts = d.get("timestamp")
-        if agy:
+        if pi:
+            m = d.get("message") if d.get("type") == "message" else None
+            if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
+                role, c = m["role"], m.get("content")
+                if isinstance(c, str):
+                    text = c
+                elif isinstance(c, list):
+                    text = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+                    steps += sum(1 for x in c if isinstance(x, dict) and x.get("type") == "toolCall")
+            elif d.get("type") == "compaction":
+                role, text = "compacted", "(the session was compacted here: it goes on from a summary of the turns above)"
+        elif agy:
             k, c, ts = d.get("type"), d.get("content"), d.get("created_at")
             c = c if isinstance(c, str) else ""
             if k == "USER_INPUT":
@@ -382,7 +452,7 @@ def turns(path, n, offset):
     start = users[-n] if len(users) >= n else 0
     if start:
         print("(%d earlier prompts left out)\n" % (len(users) - n))
-    agent = "codex" if codex else "agy" if agy else "claude"
+    agent = pi or ("codex" if codex else "agy" if agy else "claude")
     for role, ts, text in msgs[start:]:
         who = agent if role == "assistant" else role if role in ("error", "compacted") else "hc note" if text.startswith("<hc") else "user"
         if len(text) > 2400:
@@ -559,7 +629,7 @@ def show(t, ts):
     elif info.get("db"):
         print("  transcript  none: agy keeps this conversation only in its database, as it does a fork;"
               " --read reads it there, %s:%s" % (machine, info["db"]))
-    elif "claude" in prog or "codex" in prog or is_agy(prog):
+    elif "claude" in prog or "codex" in prog or is_agy(prog) or pi_kind(prog):
         print("  transcript  not found (no session id for it); --screen still reads it")
     return info
 

@@ -14,10 +14,12 @@
 // server's port frees soon). Reopened after that, it gets new terminals in the same
 // folders on the same machine:
 // - An agent whose session was found comes back with `claude --resume <id>`, `codex resume
-//   <id>` or `agy --conversation <id>`, inside the same shell when it ran in one. Claude Code's
-//   session id is in ~/.claude/sessions/<pid>.json while it runs; Codex keeps its
-//   rollout-…-<id>.jsonl open, agy its conversation's ~/.gemini/antigravity-cli/presence/<id>.lock.
-//   All are read on the agent's machine just after ⌘W.
+//   <id>`, `agy --conversation <id>`, `pi --session <id>` or `omp --resume <id>`, inside the same
+//   shell when it ran in one. Claude Code's session id is in ~/.claude/sessions/<pid>.json while
+//   it runs; Codex keeps its rollout-…-<id>.jsonl open, agy its conversation's
+//   ~/.gemini/antigravity-cli/presence/<id>.lock. All are read on the agent's machine just after
+//   ⌘W. Pi's and omp's session is the one the agent-note extension labelled (note.session), else
+//   the one its command line opened.
 // - A shell comes back as a shell.
 // - A pane hcs attached a shell on another machine to (projects.js attachedOf) comes back as one:
 //   a terminal here that opens a terminal there again through hcs-open (projects.js hcsOpen), in the same
@@ -59,8 +61,9 @@ const THERE = ["herdr.pinned", BG];
 const NO_AGENTS = ["vista", "vista2", "vista3"];
 
 // On the terminal's machine, with its root pid as $1: the root's command line now (after any
-// exec), then each claude / codex / agy process under it: kind, depth (0: the root itself), pid,
-// session file, rollout file or the conversations agy holds open ("-": none), command line.
+// exec), then each claude / codex / agy / pi / omp process under it: kind, depth (0: the root
+// itself), pid, session file, rollout file or the conversations agy holds open ("-": none),
+// command line. Pi names its process "pi" (Node's process title); omp is a binary.
 // Agents behind ssh or tmux aren't under it, so they aren't found.
 export const CAPTURE = String.raw`root=$1
 T=$(printf '\t')
@@ -80,6 +83,8 @@ END {
     if (b0 == "claude" || (b0 == "node" && (w[2] ~ /claude-code\// || b1 == "claude"))) k = "CLAUDE"
     else if ((b0 == "codex" || (b0 == "node" && b1 == "codex")) && cmd[p] !~ /app-server/) k = "CODEX"
     else if (b0 == "agy") k = "AGY"
+    else if (b0 == "pi" || (b0 == "node" && (w[2] ~ /pi-coding-agent\// || b1 == "pi"))) k = "PI"
+    else if (b0 == "omp" || (b0 == "bun" && b1 == "omp")) k = "OMP"
     if (k != "") print k "\t" d "\t" p "\t" cmd[p]
   }
 }' | while IFS="$T" read -r k d p a; do
@@ -97,6 +102,7 @@ END {
       c=$( { ls -l "/proc/$p/fd" 2>/dev/null; lsof -p "$p" -Fn 2>/dev/null; } | grep -o 'presence/[0-9a-f-]*\.lock' | sort -u | head -n 5 | tr '\n' ' ')
       [ -n "$c" ] || c=-
       printf 'AGY\t%s\t%s\t%s\t%s\n' "$d" "$p" "$c" "$a" ;;
+    PI|OMP) printf '%s\t%s\t%s\t-\t%s\n' "$k" "$d" "$p" "$a" ;;
   esac
 done`;
 
@@ -116,14 +122,15 @@ const title = (rec) => (rec.kind !== "pane" && rec.tab.named && rec.tab.name) ||
 // the shallowest one (a Claude whose tool runs codex is a Claude); Codex's session can come
 // from its native child, which holds the rollout file. agy may hold more than one conversation
 // open: the one its hook named (hint: the terminal's note.session) if it is one of them, else
-// the first; with none open, the one its command line resumed.
+// the first; with none open, the one its command line resumed. Pi and omp: the one their extension
+// named (hint), else the one their command line opened.
 export function parseCapture(out, hint = null) {
   let root = null;
   const found = [];
   for (const line of String(out ?? "").split("\n")) {
     const f = line.split("\t");
     if (f[0] === "ROOT") root = f.slice(1).join(" ").trim() || null;
-    if (f[0] !== "CLAUDE" && f[0] !== "CODEX" && f[0] !== "AGY") continue;
+    if (!["CLAUDE", "CODEX", "AGY", "PI", "OMP"].includes(f[0])) continue;
     const depth = Number(f[1]), pid = Number(f[2]), detail = f[3] ?? "-", args = f.slice(4).join(" ").trim();
     if (f[0] === "CLAUDE") {
       let s = null;
@@ -134,6 +141,11 @@ export function parseCapture(out, hint = null) {
       const open = detail.match(new RegExp(UUID.source, "g")) ?? [];
       const named = args.match(new RegExp(`${RESUMED.agy}(${UUID.source})`))?.[1] ?? null;
       found.push({ kind: "agy", depth, args, session: (open.includes(hint) ? hint : open[0]) ?? named, cwd: null });
+    } else if (f[0] === "PI" || f[0] === "OMP") {
+      const kind = f[0].toLowerCase();
+      // An id, or a session file (<time>_<id>.jsonl): omp's own resume record names the file.
+      const named = args.match(new RegExp(`${RESUMED[kind]}(?:\\S*?_)?(${UUID.source})`))?.[1] ?? null;
+      found.push({ kind, depth, args, session: (UUID.test(hint ?? "") ? hint.match(UUID)[0] : null) ?? named, cwd: null });
     } else {
       const named = args.match(new RegExp(`\\bresume\\s+(${UUID.source})`));
       found.push({ kind: "codex", depth, args, session: detail.match(UUID)?.[0] ?? named?.[1] ?? null, cwd: null });
@@ -160,6 +172,9 @@ const FLAGS = {
   claude: { pair: ["--permission-mode", "--model"], single: ["--dangerously-skip-permissions"] },
   codex: { pair: ["-m", "--model", "-s", "--sandbox", "-a", "--ask-for-approval"], single: ["--no-daemon", "--full-auto", "--dangerously-bypass-approvals-and-sandbox"] },
   agy: { pair: ["--model", "--mode", "--effort"], single: ["--dangerously-skip-permissions", "--sandbox"], only: { "--model": /^[a-z0-9][a-z0-9.-]*$/ } },
+  // Pi's session keeps its model, thinking level and name; its tools are the command line's.
+  pi: { pair: ["-t", "--tools"], single: [] },
+  omp: { pair: ["--approval-mode", "--tools"], single: ["--auto-approve"] },
 };
 function keptFlags(kind, args) {
   const { pair, single, only = {} } = FLAGS[kind];
@@ -176,12 +191,17 @@ function keptFlags(kind, args) {
 }
 
 // How each agent's command line names the session it resumes.
-const RESUMED = { claude: "--resume\\s+", codex: "\\bresume\\s+", agy: "(?<!\\S)(?:--conversation|--resume|-r)(?:=|\\s+)" };
+const RESUMED = {
+  claude: "--resume\\s+", codex: "\\bresume\\s+", agy: "(?<!\\S)(?:--conversation|--resume|-r)(?:=|\\s+)",
+  pi: "(?<!\\S)--session(?:=|\\s+)", omp: "(?<!\\S)(?:--resume|-r|--session|--restore)(?:=|\\s+)",
+};
 
 export function resumeArgv(agent) {
   const flags = keptFlags(agent.kind, agent.args);
   return agent.kind === "claude" ? ["claude", "--resume", agent.session, ...flags]
     : agent.kind === "agy" ? ["agy", "--conversation", agent.session, ...flags]
+    : agent.kind === "pi" ? ["pi", "--session", agent.session, ...flags]
+    : agent.kind === "omp" ? ["omp", "--resume", agent.session, ...flags]
     : ["codex", "resume", ...flags, agent.session];
 }
 export const resumeLine = (agent) => resumeArgv(agent).map(q).join(" ");
@@ -218,12 +238,12 @@ export function planHcs(pane, hcs, home) {
   return { argv: ["sh", "-c", 'exec "${SHELL:-/bin/sh}" -lic "$0"', `${open.map(q).join(" ")}; exec "$SHELL" -l`], cwd: pane.cwd ?? null, note: lost };
 }
 
-/** The agent a terminal ran as its own program ("claude", "codex" or "agy"), also through a
+/** The agent a terminal ran as its own program ("claude", "codex", "agy", "pi" or "omp"), also through a
  *  shell's command line (`zsh -lic 'claude …'`, this file's `sh -c … 'exec claude …'`); else
  *  null: a shell, ssh, idev, where the agent ran inside something that outlives it, or elsewhere. */
 export function ownAgent(argv) {
   if (!Array.isArray(argv) || !argv.length) return null;
-  const agent = (w) => (w === "claude" || w === "codex" || w === "agy" ? w : null);
+  const agent = (w) => (["claude", "codex", "agy", "pi", "omp"].includes(w) ? w : null);
   const first = base(argv[0]);
   if (agent(first)) return first;
   if (!SHELLS.has(first)) return null;

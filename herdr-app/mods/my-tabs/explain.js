@@ -1,6 +1,6 @@
-// my-tabs: Explain in codex / Explain in agy (the pane menu, mods/my-menu). The text selected in a
-// pane that shows Claude Code goes to a new Codex or agy, shown in a peek, whose first message names
-// the session to read and quotes the text. Pure; main.js (explain) starts it.
+// my-tabs: Explain in codex / agy / pi / omp (the pane menu, mods/my-menu). The text selected in a
+// pane that shows Claude Code goes to a new Codex, agy, Pi or omp, shown in a peek, whose first
+// message names the session to read and quotes the text. Pure; main.js (explain) starts it.
 
 // `Read gpu1/t5 session, named api-fix. explain "…"`: the agent finds the session by its address
 // (the hc-find skill). name: null for a session without one.
@@ -26,10 +26,13 @@ export function namesFor(source, taken) {
 // Each agent with its first message. Codex runs its session itself (--no-daemon: the agent-note hook
 // then knows its terminal) and skips its check for a newer Codex, a menu that would hold the message
 // back (as my-pane's Fork). agy takes a first message only after -i, and reads the session without
-// asking in its auto mode (as hc-workers starts it).
+// asking in its auto mode (as hc-workers starts it). Pi and omp take it as it is, and ask before no
+// tool (their agent-note extension names the session).
 export const AGENTS = {
   codex: (prompt) => ["codex", "--no-daemon", "-c", "check_for_update_on_startup=false", prompt],
   agy: (prompt) => ["agy", "--mode", "auto", "-i", prompt],
+  pi: (prompt) => ["pi", prompt],
+  omp: (prompt) => ["omp", prompt],
 };
 
 // A program through the machine's login shell, as Herdr starts an agent. The terminal ends with it,

@@ -1,15 +1,20 @@
-// my-tabs: one name per agent, its session's. Renaming a tab that holds one Claude, one Codex or
-// one Antigravity (agy) (a double-click on the tab, the tab menu's Rename: both are Herdr's own
-// rename) renames its session too: `/rename <name>` typed into the agent once it is idle with an
-// empty box, then the tab goes back to Herdr's automatic name, which follows the terminal's
-// title, where the agent puts its session's name (Claude itself; Codex itself, as
-// "<name> | <folder>", since 0.172; agy through agent-note's title command,
-// agent-plugin/antigravity). The bar, the Agents list and ⌃Tab then all show that one name, and
-// a later /rename in the agent changes it everywhere. A tab with several agents and every other
-// tab keep a plain tab name.
+// my-tabs: one name per agent, its session's. Renaming a tab that holds one Claude, one Codex, one
+// Antigravity (agy), one Pi or one oh-my-pi (omp) (a double-click on the tab, the tab menu's
+// Rename: both are Herdr's own rename) renames its session too: `/rename <name>` (Pi: `/name
+// <name>`) typed into the agent once it is idle with an empty box, then the tab goes back to
+// Herdr's automatic name, which follows the terminal's title, where the agent puts its session's
+// name (Claude itself; Codex itself, as "<name> | <folder>", since 0.172; agy through agent-note's
+// title command, agent-plugin/antigravity; Pi as "π - <name> - <folder>"; omp as "π <state>
+// <card> <name>", the card a model call gives a /rename). The bar, the Agents list and ⌃Tab then
+// all show that one name, and a later rename in the agent changes it everywhere. A tab with
+// several agents and every other tab keep a plain tab name.
 //
 // hc's send is no guard for the box: it waits for a draft a person is typing, but after a minute
 // of quiet it pastes behind it and sends both. So the screen is read first (boxEmpty).
+
+// omp's "π <state> <icon> <CODE>: <name>" and Pi's "π - <name> - <folder>": projects.js OMP_HEAD,
+// OMP_CARD and piName.
+import { OMP_HEAD, OMP_CARD, piName } from "./projects.js";
 
 const WAIT = 30 * 60 * 1000; // a busy agent, or one with a draft in its box, is waited for this long
 const POLL = 3000;
@@ -19,9 +24,15 @@ const POLL = 3000;
 // given, is hc's --if guard ("idle").
 const SEND = 'unset HC_TERMINAL_ID; H=$(command -v hc) || H="$HOME/.local/bin/hc"; exec "$H" send ${3:+--if "$3"} --json "$1" "$2"';
 
-// The agents whose session takes a name from /rename, by what they report (OSC 7501 `app`), and
+// The agents whose session takes a name from a command, by what they report (OSC 7501 `app`), and
 // what the toasts call them.
-const NAMERS = { "claude-code": "Claude", codex: "Codex", antigravity: "Antigravity" };
+const NAMERS = { "claude-code": "Claude", codex: "Codex", antigravity: "Antigravity", pi: "Pi", omp: "oh-my-pi" };
+
+// The command that names an agent's session: Pi's is /name.
+export const renameLine = (app, name) => `${app === "pi" ? "/name" : "/rename"} ${name}`;
+
+// How long a rename may take to show: omp asks a model for the name's card first.
+const SHOWS_WITHIN = { omp: 30000 };
 
 /** The tabs' given names ({ id → name, or null while Herdr names it }), and the tabs given a new
  *  name since `prev` (the last call's map; null the first time: nothing is new then). A tab not
@@ -34,8 +45,8 @@ export function renamedTabs(prev, spaces) {
   return { now, events };
 }
 
-/** The one agent in a tab when it is a Claude, a Codex or an Antigravity that reports to Herdr
- *  (`app`; a `claude attach` view doesn't): its pane, else null. */
+/** The one agent in a tab when it is a Claude, a Codex, an Antigravity, a Pi or an omp that
+ *  reports to Herdr (`app`; a `claude attach` view doesn't): its pane, else null. */
 export function soleNamer(panes, tabId) {
   const agents = (panes ?? []).filter((p) => p.tab === tabId && p.terminal && (p.app || p.program?.agent));
   return agents.length === 1 && NAMERS[agents[0].app] ? agents[0] : null;
@@ -60,12 +71,42 @@ export function boxOf(screen) {
 /** What an empty Codex box shows (agent-note's CODEX_HINTS). */
 const CODEX_HINTS = ["Ask Codex to do anything", "Ask a follow-up question"];
 
+/** Pi's box: the lines between the last two rules, with no mark before them; null when no box
+ *  shows (a selector, a dialog). */
+export function piBoxOf(screen) {
+  const lines = String(screen ?? "").split("\n");
+  const rules = [];
+  for (let i = lines.length - 1; i >= 0 && rules.length < 2; i--) if (/^\s*─{4,}\s*$/.test(lines[i])) rules.push(i);
+  return rules.length < 2 ? null : lines.slice(rules[1] + 1, rules[0]).join("\n");
+}
+
+/** omp's box in its band shape (composer.shape: band, its default): the row after its gutter "╰─",
+ *  the screen's last one. An empty box shows a tip there, right-aligned: a key, then "to change
+ *  thinking effort" or "to see N running agents" (omp's composer-hints.ts). null when no box shows
+ *  (another shape, a picker). */
+export function ompBoxOf(screen) {
+  const lines = String(screen ?? "").split("\n").filter((l) => l.trim()).slice(-3);
+  const row = lines.reverse().find((l) => l.trimStart().startsWith("╰─"));
+  if (row === undefined) return null;
+  // The hint sits at the row's right end, far from ╰─; a draft starts one space after it.
+  const rest = row.trimStart().slice(2);
+  return /^\s{2,}(?:\S+\s+){0,3}to (?:change thinking effort|see \d+ running agents?)\s*$/.test(rest) ? "" : rest.trim();
+}
+
 /** Whether the box shows and holds nothing. A new box shows a hint, which isn't a draft: Claude's
  *  example (`Try "…"`), agy's mode ("Auto mode: edits & safe commands auto-approved (shift+tab to
  *  cycle)"), Codex's CODEX_HINTS. Codex's box has no rules: it is its last › line among the
  *  screen's last lines (a dialog or menu hides it, and marks its rows with › too), as my-pane's
  *  fork.js reads it. */
 export function boxEmpty(screen, app = null) {
+  if (app === "pi") {
+    const box = piBoxOf(screen);
+    return box !== null && box.trim() === "";
+  }
+  if (app === "omp") {
+    const box = ompBoxOf(screen);
+    if (box !== null) return box === "";
+  }
   if (app === "codex") {
     const lines = String(screen ?? "").split("\n").filter((l) => l.trim()).slice(-8);
     const box = lines.reverse().find((l) => l.trimStart().startsWith("›"));
@@ -78,11 +119,14 @@ export function boxEmpty(screen, app = null) {
 }
 
 /** Whether a terminal's title shows the session's name: "api-fix", or "✳ api-fix" (Claude's mark
- *  first), or Codex's "api-fix | <folder>". */
+ *  first), or Codex's "api-fix | <folder>", Pi's "π - api-fix - <folder>", omp's "π > 🔧 FIX:
+ *  api-fix". */
 export function titled(title, name, app = null) {
   let t = String(title ?? "").trim().replace(/\s+/g, " ");
   const n = String(name ?? "").trim().replace(/\s+/g, " ");
   if (app === "codex") t = t.replace(/\s+\|\s+[^|]+$/, "");
+  if (app === "pi") return Boolean(n) && piName(t) === n;
+  if (app === "omp") return Boolean(n) && t.replace(OMP_HEAD, "").replace(OMP_CARD, "").trim() === n;
   return Boolean(n) && (t === n || t.replace(/^[^\p{L}\p{N}\s]+\s+/u, "") === n);
 }
 
@@ -142,7 +186,8 @@ export class Namer {
     const still = () => this.pending.get(id) === token && tab()?.named && tab().name === name && Boolean(pane());
     const who = NAMERS[pane()?.app] ?? "agent";
     const shows = async () => {
-      for (let i = 0; i * 200 < this.settleFor && !titled(pane()?.title, clean, pane()?.app); i++) await cx.sleep(200);
+      const within = Math.max(this.settleFor, SHOWS_WITHIN[pane()?.app] ?? 0);
+      for (let i = 0; i * 200 < within && !titled(pane()?.title, clean, pane()?.app); i++) await cx.sleep(200);
       return titled(pane()?.title, clean, pane()?.app);
     };
     let said = false;
@@ -159,7 +204,7 @@ export class Namer {
           if (!still()) return;
           if (screen === null) why = null; // couldn't look: try again
           else if (!boxEmpty(screen, p.app)) why = "draft";
-          else if (await this.send(terminal, `/rename ${clean}`)) {
+          else if (await this.send(terminal, renameLine(p.app, clean))) {
             if (await shows()) return void this.follow(id, name);
             // A new agy has no conversation until its first input, which that /rename was: again.
             if (p.app === "antigravity" && noConversation(await this.read(terminal)) && still()

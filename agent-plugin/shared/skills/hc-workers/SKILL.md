@@ -1,17 +1,17 @@
 ---
 name: hc-workers
-description: "Start and manage Claude, Codex or agy (Antigravity CLI) workers on the user's machines through hc. Use when the user hands a task to an agent on another machine; asks about, steers or stops a worker; or a worker's report (`<hc from=…>`) or hc note arrives."
+description: "Start and manage Claude, Codex, agy (Antigravity CLI), Pi or omp (oh-my-pi) workers on the user's machines through hc. Use when the user hands a task to an agent on another machine; asks about, steers or stops a worker; or a worker's report (`<hc from=…>`) or hc note arrives."
 ---
 
 # Workers
 
-The user talks to a **manager** agent most of the time. The manager starts **workers**, Claude, Codex or agy (Antigravity CLI) sessions on the user's machines, and the user can open any worker in Herdr and steer it directly. That is why workers are interactive hc terminals, not subagents.
+The user talks to a **manager** agent most of the time. The manager starts **workers**, Claude, Codex, agy (Antigravity CLI), Pi or omp (oh-my-pi) sessions on the user's machines, and the user can open any worker in Herdr and steer it directly. That is why workers are interactive hc terminals, not subagents.
 
 Two words used throughout: a worker **reports** to its manager; the manager or the user **steers** a worker.
 
 Which role you have:
 - Your task says you are a worker: follow the worker rules in your task (`worker.md` here) and stop reading.
-- Otherwise you are the manager, as a Claude, Codex or agy session alike: read on. For vista, vista2 and vista3, also read `vista.md`.
+- Otherwise you are the manager, as a Claude, Codex, agy, Pi or omp session alike: read on. For vista, vista2 and vista3, also read `vista.md`.
 
 hc's own manual is `hc --skill`. Where it differs from this skill, this skill wins: it holds the user's rules.
 
@@ -54,10 +54,12 @@ hc's own manual is `hc --skill`. Where it differs from this skill, this skill wi
      -- claude --permission-mode auto -n <name> "$task" | jq -r .address
    # Codex: … -- codex --no-daemon "$task"   (its own session, so Herdr's hook knows its terminal)
    # agy:   … -- agy --mode auto -i "$task"  (agy takes a first prompt only after -i)
+   # Pi:    … -- pi -n <name> "$task"
+   # omp:   … --label note.name=<name> -- omp "$task"   (the label gives the session its name)
    ```
 
    - It prints the worker's address.
-   - `<name>` is short and unique (a-z 0-9 - _). The user finds the worker by it, under your row in Herdr's Agents list. `claude -n` makes it the session's name too, the one name Herdr's tabs and lists show; a `/rename` later changes it everywhere. Codex and agy have no such option; step 3 names an agy worker.
+   - `<name>` is short and unique (a-z 0-9 - _). The user finds the worker by it, under your row in Herdr's Agents list. `claude -n` and `pi -n` make it the session's name too, the one name Herdr's tabs and lists show; a `/rename` (Pi: `/name`) later changes it everywhere. Codex and agy have no such option; step 3 names an agy worker. An omp worker takes its name from the `note.name` label at its first prompt (the agent-note extension). Pi and omp ask before no tool by default (omp's approval mode is yolo), so they need no flag for it.
    - `--outlive-parent` keeps the worker running after your session ends. The labels let you list your workers later, and `worker.manager_session` keeps the worker under you in Herdr's Agents list and on the phone once your session resumes in another terminal (hc's parent stays your old one).
 3. `hc wait <address> --timeout 30`, then `hc read <address>`. Done when the screen shows the worker on the task. Answer a startup dialog, such as folder trust, with `hc keys`.
    An agy worker: then name it, `env -u HC_TERMINAL_ID hc send <address> "/rename <name>"`. agy takes it mid-turn. With `HC_TERMINAL_ID` set, hc would deliver the line as a message from you, not as a command.

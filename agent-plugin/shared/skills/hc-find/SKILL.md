@@ -1,6 +1,6 @@
 ---
 name: hc-find
-description: "Find another of the user's Claude, Codex or agy (Antigravity CLI) sessions by its name through hc, and read it: where it runs, its address, folder, transcript, screen and recent turns. Use when the user names another session to locate, read or check on, or before sending one a message."
+description: "Find another of the user's Claude, Codex, agy (Antigravity CLI), Pi or omp (oh-my-pi) sessions by its name through hc, and read it: where it runs, its address, folder, transcript, screen and recent turns. Use when the user names another session to locate, read or check on, or before sending one a message."
 ---
 
 # Find a session by name

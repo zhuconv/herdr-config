@@ -175,7 +175,7 @@ export default class Tabs extends View {
           else if (c.startsWith("keep ")) await this.keepWorker(cx, c.slice(5).trim());
           else if (c.startsWith("sendback ")) await this.sendBack(cx, c.slice(9).trim());
           else if (c.startsWith("peek ")) openPeek(c.slice(5).trim());
-          // "explain {agent, pane, text}": the pane menu's Explain in codex / Explain in agy (mods/
+          // "explain {agent, pane, text}": the pane menu's Explain in codex / agy / pi / omp (mods/
           // my-menu). A task of its own, as the machine may take a moment; one after another, so the
           // next one's name goes by the last one's.
           else if (c.startsWith("explain ")) {
@@ -1242,9 +1242,9 @@ export default class Tabs extends View {
     cx.notify();
   }
 
-  // ---- Explain in codex / Explain in agy (the pane menu, mods/my-menu; explain.js)
+  // ---- Explain in codex / agy / pi / omp (the pane menu, mods/my-menu; explain.js)
 
-  // The text selected in a pane that shows Claude Code goes to a new Codex or agy, the hc child of
+  // The text selected in a pane that shows Claude Code goes to a new Codex, agy, Pi or omp, the hc child of
   // the terminal that Claude runs in (for an hcs pane, the one it shows): it has no tab, only a peek
   // (peek.js), which opens at once and again from its row under that Claude's in the Agents list, and
   // it ends with that terminal. It runs on the same machine, in the same folder. It's called

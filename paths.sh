@@ -36,6 +36,8 @@ ITEMS=(
   "herdr-app/bin/hcs-open|$HOME/.local/bin/hcs-open"
   "typort/typort-link|$HOME/.local/bin/typort-link"
   "agent-plugin/codex/codex.sh|$HOME/.local/share/agent-note/codex.sh"
+  # Pi's and omp's extension: agent-plugin/pi/add-agent-note.py links it into their folders.
+  "agent-plugin/pi/agent-note.js|$HOME/.local/share/agent-note/agent-note.js"
   "agent-plugin/codex/codex-hooks-trust|$HOME/.local/bin/codex-hooks-trust"
   "agent-plugin/shared/skills/hc-workers/|$HOME/.agents/skills/hc-workers/"
   "agent-plugin/shared/skills/hc-find/|$HOME/.agents/skills/hc-find/"

@@ -8,7 +8,7 @@
 // The Agents list's worker rows open it too (tab "worker", mods/my-agents). A fourth element
 // of an item is a hint for the right, in place of its key; a fifth, an icon in its own colors.
 // With text selected in a pane that shows Claude Code, its menu starts with Explain in codex and
-// Explain in agy (selected.js; mods/my-tabs explain).
+// Explain in agy, and in pi and omp where they're installed (selected.js; mods/my-tabs explain).
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -58,11 +58,14 @@ function selectedIn(target, cx) {
   return onScreen(text, rows(p.terminal, Math.max(0, total - 256), total)) ? text : null;
 }
 
-// "Explain in codex" / "Explain in agy", with their icons as the + menu shows them (mods/my-new-menu).
+// "Explain in codex" / "Explain in agy", and "Explain in pi" / "Explain in omp" once the + menu found
+// them installed on a machine, with their icons as the + menu shows them (mods/my-new-menu).
 function explainItems(pane, text) {
   const known = Object.values(shared("new-menu.agents") ?? {}).flat();
-  return [["codex", "codex"], ["agy", "antigravity"]].map(([agent, key]) =>
-    [`Explain in ${agent}`, `my-tabs.explain ${JSON.stringify({ agent, pane, text })}`, undefined, undefined, known.find((a) => a.key === key)?.icon ?? `icons/${key}.svg`]);
+  return [["codex", "codex"], ["agy", "antigravity"], ["pi", "pi"], ["omp", "omp"]]
+    .filter(([agent, key]) => agent === "codex" || agent === "agy" || known.some((a) => a.key === key && a.installed))
+    .map(([agent, key]) =>
+      [`Explain in ${agent}`, `my-tabs.explain ${JSON.stringify({ agent, pane, text })}`, undefined, undefined, known.find((a) => a.key === key)?.icon ?? `icons/${key}.svg`]);
 }
 
 // A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.

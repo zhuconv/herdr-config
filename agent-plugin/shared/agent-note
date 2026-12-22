@@ -82,15 +82,22 @@ The Antigravity CLI (agy) runs it twice over: as `agent-note antigravity`, its h
 agy-title`, its title command (~/.gemini/antigravity-cli/settings.json "title", see agy_title()),
 which names its terminal after the conversation, as Claude names its own after the session.
 
-Session names: Claude, Codex and agy name a new session themselves, in the language of its first
-message ("CRDT 解释", "Raft 共识算法简介"), Codex and agy often at length. Their hooks here give it a
-short English name instead, two to five lowercase words joined by hyphens, mostly two or three
-(see "session names" below). Codex's and agy's come from that title: the title itself when it's
-English and short, else Haiku's shorter one. Claude's comes from the session's first message, at
-that message: `agent-note claude-name`, a UserPromptSubmit hook that Claude waits for (about a
-second, at the first message), names it with its JSON answer (hookSpecificOutput.sessionTitle).
-A Codex or agy started in a terminal with the label note.name gets that name as it is (Herdr's
-Explain, mods/my-tabs/explain.js: "explain-<the session it explains>").
+Pi (pi coding agent) and omp (oh-my-pi) run it from their extension (herdr-config
+agent-plugin/pi/agent-note.js, in ~/.pi/agent/extensions and ~/.omp/agent/extensions), as
+`agent-note pi <event as JSON>`, for the same notes and a name (see pi_note() below). They report
+their status and resume command to Herdr themselves (OSC 7501, OSC 7577).
+
+Session names: Claude, Codex, agy and omp name a new session themselves, in the language of its
+first message ("CRDT 解释", "Raft 共识算法简介"), Codex and agy often at length; Pi doesn't. Their
+hooks here give it a short English name instead, two to five lowercase words joined by hyphens,
+mostly two or three (see "session names" below). Codex's and agy's come from that title: the title
+itself when it's English and short, else Haiku's shorter one. Claude's comes from the session's
+first message, at that message: `agent-note claude-name`, a UserPromptSubmit hook that Claude waits
+for (about a second, at the first message), names it with its JSON answer
+(hookSpecificOutput.sessionTitle). Pi's and omp's come from the first message too, a few seconds
+after it: their prompt doesn't wait for it. A Codex, agy, Pi or omp started in a terminal with the
+label note.name gets that name as it is (Herdr's Explain, mods/my-tabs/explain.js:
+"explain-<the session it explains>").
 `agent-note title <title> [first message]` prints the name a title would make; `agent-note name
 <message>` the name a message would get, for an agent that gives no title.
 """
@@ -121,6 +128,8 @@ def main():
         return
     if mode == ["antigravity"]:
         print("{}", flush=True)  # agy reads a JSON object from every hook; this one asks nothing
+    if mode == ["pi"]:
+        return pi_note(json.loads(sys.argv[2]))  # its extension can't write to a child's stdin
     event = json.load(sys.stdin)
     if mode == ["claude-name"]:
         return claude_name(event)
@@ -242,6 +251,59 @@ def codex(event):
     label(own, *pairs, *where(event))
     if name == "UserPromptSubmit":
         codex_name(own, sid, event.get("prompt") or "", event.get("transcript_path"))
+
+
+def pi_note(event):
+    """Pi and omp run this from their extension (herdr-config agent-plugin/pi/agent-note.js), as
+    `agent-note pi <event as JSON>`, only in an hc terminal's interactive session (not a subagent's,
+    nor a -p run's). The event: agent ("pi" or "omp"), hook, session_id, cwd, and per hook:
+    - "start" (a session starts, or the agent switches to one): source "resume" for one with a
+      history (its last prompt and reply come along), else "new", which drops the old notes.
+    - "prompt": the prompt. note.state working, note.prompt.
+    - "stop" (the run is over: Pi's agent_settled, omp's last agent_end): its reply. note.state
+      idle, note.said.
+    Each also sets note.session, note.cwd and note.host, for Herdr's Fork and ⌘⇧T.
+    A prompt or stop in a session nobody named (named: false; omp's own title doesn't count) within
+    its first NAME_WITHIN prompts (prompts: how many so far) also names it from its first message
+    (first), or with the terminal's note.name, as Claude's: the name is printed, and the extension
+    gives it to the session. A session named here before gets that name again."""
+    own, hook = os.environ.get("HC_TERMINAL_ID"), event.get("hook")
+    agent, sid = ("omp" if event.get("agent") == "omp" else "pi"), event.get("session_id") or ""
+    if not own or not sid:
+        return
+    squash = lambda s: " ".join((s or "").split())[:160]
+    if hook == "prompt":
+        prompt = squash(event.get("prompt"))
+        pairs = ("note.state=working", *([f"note.prompt={prompt}"] if prompt else []), "note.ask=")
+    elif hook == "stop":
+        reply = gist(event.get("reply") or "")
+        pairs = ("note.state=idle", *([f"note.said={reply}"] if reply else []), "note.ask=")
+    elif hook == "start":
+        if event.get("source") in ("resume", "fork"):
+            pairs = ("note.state=idle", f"note.prompt={squash(event.get('prompt'))}", f"note.said={gist(event.get('reply') or '')}", "note.ask=")
+        else:
+            pairs = ("note.state=idle", "note.prompt=", "note.said=", "note.ask=")
+    else:
+        return
+    label(own, *pairs, *where(event))
+    if hook not in ("prompt", "stop") or event.get("named"):
+        return
+    if agent == "omp":
+        # omp puts the values in its .env files (~/.env, its own folders', the project's) in its
+        # environment, and so in this one, its child's: an ANTHROPIC_API_KEY or _BASE_URL there,
+        # for omp's own models, would send the namer's claude elsewhere. What omp didn't start
+        # with goes: the environment its shell gave it.
+        _, launched = proc_args(os.getppid())
+        had = {e.split("=", 1)[0] for e in launched or ()}
+        for k in [k for k in os.environ if k not in had and (launched is not None or k.startswith("ANTHROPIC_"))]:
+            del os.environ[k]
+    name = given_name(agent, sid)
+    if not name and int(event.get("prompts") or 0) <= NAME_WITHIN:
+        first, made = event.get("first") or event.get("prompt") or "", []
+        name_session(agent, sid, lambda: asked_name(own) or short_name(first), take=made.append)
+        name = made[0] if made else None
+    if name:
+        print(name, flush=True)
 
 
 def asking(sid):
@@ -1446,30 +1508,49 @@ def kept_flags(agent, argv):
 def proc_argv(pid):
     """A process's exact command line, its words as given (a prompt with spaces is one), or None:
     /proc on Linux, the kernel's KERN_PROCARGS2 on macOS. ps joins them with spaces."""
+    return proc_args(pid)[0]
+
+
+def proc_args(pid):
+    """A process's command line (as proc_argv) and the environment it started with (NAME=value
+    strings; what it set itself later isn't there), each None when unknown."""
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             raw = f.read()
-        return [w.decode(errors="replace") for w in (raw[:-1] if raw.endswith(b"\0") else raw).split(b"\0")] if raw else None
+        argv = [w.decode(errors="replace") for w in (raw[:-1] if raw.endswith(b"\0") else raw).split(b"\0")] if raw else None
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                env = [w.decode(errors="replace") for w in f.read().split(b"\0") if w]
+        except OSError:
+            env = None
+        return argv, env
     except OSError:
         pass
     if sys.platform != "darwin":
-        return None
+        return None, None
     import ctypes
     import ctypes.util
     libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
     mib = (ctypes.c_int * 3)(1, 49, int(pid))  # CTL_KERN, KERN_PROCARGS2
     size = ctypes.c_size_t(0)
     if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
-        return None
+        return None, None
     buf = ctypes.create_string_buffer(size.value)
     if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
-        return None
+        return None, None
     data = buf.raw[:size.value]
     argc = int.from_bytes(data[:4], sys.byteorder)
     rest = data[4:]
     rest = rest[rest.find(b"\0"):].lstrip(b"\0")  # past the program's path and its padding
-    words = rest.split(b"\0")[:argc]
-    return [w.decode(errors="replace") for w in words] if argc and len(words) == argc else None
+    words = rest.split(b"\0")
+    if not argc or len(words) < argc:
+        return None, None
+    env = []
+    for w in words[argc:]:  # the environment, then an empty string and the kernel's own strings
+        if not w:
+            break
+        env.append(w.decode(errors="replace"))
+    return [w.decode(errors="replace") for w in words[:argc]], env
 
 
 def resume_here(agent, sid, up=None):
