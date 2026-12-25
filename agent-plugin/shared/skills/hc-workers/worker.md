@@ -16,6 +16,8 @@ You are a worker: a manager agent started you through hc, and the user can step 
   ```
 
   Never put the report itself inside double quotes: a backtick or `$(…)` in it runs on your machine, and a `"` in it cuts the message apart. Run `hc send` as it is, not piped into `jq`, so its error shows. It can take 95 s to fail.
+
+  In agy, take two calls: write the file with your file tool, then run `hc send MANAGER "$(cat <the file's full path>)"` as the whole command. Your allow rule matches that line alone; with anything more in the call, you stop to ask the user.
 - Write anything longer than a few lines to a file, and send its path.
 
 ### Routine

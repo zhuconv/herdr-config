@@ -2,15 +2,18 @@
 the routine calls our skills make don't stop for approval. install.sh runs it here, and on another
 machine through `hc exec --on <m> -i -- python3 -`.
 
-- Allowed: `hc` (hc-workers, hc-find), `hcme`, and `cat`: a worker sends its report as
-  `hc send <manager> "$(cat <file>)"`, and agy runs a command substitution without asking only
-  when every command in it is allowed. `hc` and `hcme` also as `~/.local/bin/…` and with the
-  full path where they live there: a rule matches the command's first word literally, so
-  `command(hc)` misses `/home/<user>/.local/bin/hc send …`, which agy's auto mode then sends to
-  its reviewer, and that reviewer asks before a message to another session. Yours: the
-  `artifact-site` and `artifact-md` commands and every artifact-site MCP tool. The helper
-  scripts of hc-find and diagram-design that this machine has, as `python3 ~/…` and with the
-  full path, since agents type either. `git` and `gh`.
+- Allowed: `hc` (hc-workers, hc-find), `hcme` and `cat`. `hc` and `hcme` also as
+  `~/.local/bin/…` and with the full path where they live there: a rule matches the command's
+  first word literally, so `command(hc)` misses `/home/<user>/.local/bin/hc send …`, which agy's
+  auto mode then sends to its reviewer, and that reviewer asks before a message to another
+  session. Yours: the `artifact-site` and `artifact-md` commands and every artifact-site MCP tool.
+  The helper scripts of hc-find and diagram-design that this machine has, as `python3 ~/…` and
+  with the full path, since agents type either. `git` and `gh`.
+- Allowed by a rule of its own (`hc_cat`): `hc … "$(cat <file>)"`, how a worker sends its report.
+  A `$(…)` anywhere in a command turns the rules above off for the whole line, whatever runs in
+  it (antigravity.google/docs/permissions), so `command(hc)` misses it and the reviewer asks. A
+  `regex:` rule is matched against the whole line instead. This one takes hc, plain words and one
+  `cat` of one path; a second command, a pipe or anything else inside the `$(…)` still asks.
 - Asking each time: whatever deletes a work on Yours or opens or closes access to one
   (`artifact-site visibility|share|revoke-share`, the matching MCP tools), and signing in or out.
   For git and gh, what can't be taken back: a force push, `git reset --hard`, `git clean`,
@@ -21,9 +24,14 @@ machine through `hc exec --on <m> -i -- python3 -`.
 Rules are only added; your own stay. Nothing happens where agy has never run (no
 ~/.gemini/antigravity-cli). Before changing the file it leaves a copy next to it
 (settings.json.bak-<time>). An agy that is already running keeps the rules it started with.
+
+To check a rule, try it with `agy -p "Run exactly: …" --mode accept-edits --settings <file>`, where
+only a rule lets a command run. In auto mode the reviewer lets harmless ones through too, so a
+command that ran there says nothing about its rule.
 """
 import json
 import os
+import re
 import shutil
 import time
 
@@ -77,10 +85,20 @@ SCRIPTS = [
     "diagram-design/scripts/mermaid_extract.py",
     "diagram-design/scripts/plantuml_extract.py",
 ]
+# A word holding nothing the shell would act on.
+WORD = r"[\w./~+@%=,:-]+"
+
+
+def hc_cat() -> str:
+    full = re.escape(os.path.join(HOME, ".local", "bin")) + "/"
+    return (
+        rf"command(regex:(~/\.local/bin/|{full})?hc( {WORD})* "
+        rf'"\$\(cat ("{WORD}"|{WORD})\)"( {WORD})*( 2>&1)?)'
+    )
 
 
 def wanted() -> tuple[list[str], list[str]]:
-    allow = list(ALLOW)
+    allow = [*ALLOW, hc_cat()]
     for name in BIN:
         full = os.path.join(HOME, ".local", "bin", name)
         if os.path.exists(full):
