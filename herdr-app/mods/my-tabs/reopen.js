@@ -16,7 +16,9 @@
 // - An agent whose session was found comes back with `claude --resume <id>`, `codex resume
 //   <id>`, `agy --conversation <id>`, `pi --session <id>` or `omp --resume <id>`, inside the same
 //   shell when it ran in one. Claude Code's session id is in ~/.claude/sessions/<pid>.json while
-//   it runs; Codex keeps its rollout-…-<id>.jsonl open, agy its conversation's
+//   it runs, or in the config folder of the account it runs as (/auth, `cswap run`): it comes back
+//   as that account, through `cswap run <slot> --share-history -- --resume <id>`. Codex keeps its
+//   rollout-…-<id>.jsonl open, agy its conversation's
 //   ~/.gemini/antigravity-cli/presence/<id>.lock. All are read on the agent's machine just after
 //   ⌘W. Pi's and omp's session is the one the agent-note extension labelled (note.session), else
 //   the one its command line opened.
@@ -62,10 +64,14 @@ const NO_AGENTS = ["vista", "vista2", "vista3"];
 
 // On the terminal's machine, with its root pid as $1: the root's command line now (after any
 // exec), then each claude / codex / agy / pi / omp process under it: kind, depth (0: the root
-// itself), pid, session file, rollout file or the conversations agy holds open ("-": none),
-// command line. Pi names its process "pi" (Node's process title); omp is a binary.
-// Agents behind ssh or tmux aren't under it, so they aren't found.
-export const CAPTURE = String.raw`root=$1
+// itself), pid, session file, rollout file or the conversations agy holds open ("-": none), for a
+// claude the path of its session file, command line. A claude's session file is in ~/.claude or an
+// account's own config folder, <slot>-<email> (as my-pane fork.js FIND says); the one written last,
+// as a crashed process leaves its own, under a number that can come again. Pi names its process
+// "pi" (Node's process title); omp is a binary. Agents behind ssh or tmux aren't under it, so they
+// aren't found.
+export const CAPTURE = String.raw`root=$1 x=$XDG_DATA_HOME
+[ -n "$x" ] || x="$HOME/.local/share"
 T=$(printf '\t')
 ps -A -ww -o pid=,ppid=,args= 2>/dev/null | awk -v root="$root" '
 function base(s,  n, p) { n = split(s, p, "/"); s = p[n]; sub(/^-/, "", s); return s }
@@ -91,9 +97,9 @@ END {
   case $k in
     ROOT) printf 'ROOT\t%s\n' "$d" ;;
     CLAUDE)
-      f="$HOME/.claude/sessions/$p.json"
+      f=$(ls -t "$HOME/.claude/sessions/$p.json" "$HOME"/.claude-swap-backup/sessions/*/sessions/"$p.json" "$x"/claude-swap/sessions/*/sessions/"$p.json" 2>/dev/null | head -n 1)
       s=-; [ -f "$f" ] && s=$(tr -d '\n\t' < "$f")
-      printf 'CLAUDE\t%s\t%s\t%s\t%s\n' "$d" "$p" "$s" "$a" ;;
+      printf 'CLAUDE\t%s\t%s\t%s\t%s\t%s\n' "$d" "$p" "$s" "$f" "$a" ;;
     CODEX)
       r=$( { ls -l "/proc/$p/fd" 2>/dev/null; lsof -p "$p" -Fn 2>/dev/null; } | grep -o 'rollout-[^ ]*\.jsonl' | head -n 1)
       [ -n "$r" ] || r=-
@@ -118,8 +124,9 @@ const clean = (s) => String(s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
 const title = (rec) => (rec.kind !== "pane" && rec.tab.named && rec.tab.name) || rec.panes.map((p) => clean(p.title)).find(Boolean)
   || (rec.kind === "pane" ? "pane" : `tab ${rec.tab.index}`);
 
-// CAPTURE's output: { root, agent: { kind, depth, args, session, cwd } | null }. The agent is
-// the shallowest one (a Claude whose tool runs codex is a Claude); Codex's session can come
+// CAPTURE's output: { root, agent: { kind, depth, args, session, cwd, account } | null }. account
+// (a claude's): cswap's slot of the account it runs as, left out for the machine's own login. The
+// agent is the shallowest one (a Claude whose tool runs codex is a Claude); Codex's session can come
 // from its native child, which holds the rollout file. agy may hold more than one conversation
 // open: the one its hook named (hint: the terminal's note.session) if it is one of them, else
 // the first; with none open, the one its command line resumed. Pi and omp: the one their extension
@@ -136,7 +143,8 @@ export function parseCapture(out, hint = null) {
       let s = null;
       try { s = JSON.parse(detail); } catch {}
       const ok = s?.pid === pid && UUID.test(s?.sessionId ?? "");
-      found.push({ kind: "claude", depth, args, session: ok ? s.sessionId : null, cwd: ok ? s.cwd ?? null : null });
+      const account = ok ? /\/sessions\/(\d+)-[^/]*\/sessions\/[^/]*$/.exec(f[4] ?? "")?.[1] ?? null : null;
+      found.push({ kind: "claude", depth, args: f.slice(5).join(" ").trim(), session: ok ? s.sessionId : null, cwd: ok ? s.cwd ?? null : null, ...(account && { account }) });
     } else if (f[0] === "AGY") {
       const open = detail.match(new RegExp(UUID.source, "g")) ?? [];
       const named = args.match(new RegExp(`${RESUMED.agy}(${UUID.source})`))?.[1] ?? null;
@@ -198,7 +206,8 @@ const RESUMED = {
 
 export function resumeArgv(agent) {
   const flags = keptFlags(agent.kind, agent.args);
-  return agent.kind === "claude" ? ["claude", "--resume", agent.session, ...flags]
+  const claude = agent.account ? ["cswap", "run", agent.account, "--share-history", "--"] : ["claude"];
+  return agent.kind === "claude" ? [...claude, "--resume", agent.session, ...flags]
     : agent.kind === "agy" ? ["agy", "--conversation", agent.session, ...flags]
     : agent.kind === "pi" ? ["pi", "--session", agent.session, ...flags]
     : agent.kind === "omp" ? ["omp", "--resume", agent.session, ...flags]
@@ -240,17 +249,20 @@ export function planHcs(pane, hcs, home) {
 
 /** The agent a terminal ran as its own program ("claude", "codex", "agy", "pi" or "omp"), also through a
  *  shell's command line (`zsh -lic 'claude …'`, this file's `sh -c … 'exec claude …'`); else
- *  null: a shell, ssh, idev, where the agent ran inside something that outlives it, or elsewhere. */
+ *  null: a shell, ssh, idev, where the agent ran inside something that outlives it, or elsewhere.
+ *  `cswap run …` becomes the claude it starts. */
 export function ownAgent(argv) {
   if (!Array.isArray(argv) || !argv.length) return null;
-  const agent = (w) => (["claude", "codex", "agy", "pi", "omp"].includes(w) ? w : null);
-  const first = base(argv[0]);
-  if (agent(first)) return first;
-  if (!SHELLS.has(first)) return null;
+  const agent = ([w, next]) => {
+    const name = base(w) === "cswap" && next === "run" ? "claude" : base(w);
+    return ["claude", "codex", "agy", "pi", "omp"].includes(name) ? name : null;
+  };
+  if (agent(argv)) return agent(argv);
+  if (!SHELLS.has(base(argv[0]))) return null;
   for (const a of argv.slice(1)) {
     if (String(a).startsWith("-")) continue;
     const w = words(a);
-    const found = agent(base(w[0] === "exec" ? w[1] : w[0]));
+    const found = agent(w[0] === "exec" ? w.slice(1) : w);
     if (found) return found;
   }
   return null;
@@ -295,13 +307,14 @@ export function exitRecord(snap, d, now = Date.now(), gone = false) {
   const resumed = /--fork-session\b/.test(line) ? null : (line.match(new RegExp(`${RESUMED[kind]}(${UUID.source})`)) ?? [])[1] ?? null;
   const session = String(labels["note.session"] ?? "").match(UUID)?.[0] ?? resumed;
   if (!session) return null;
+  const account = line.match(/(?:^|[\s/])cswap run (\d+)\s/)?.[1] ?? null; // the one it was started as
   const cwd = labels["note.cwd"] || d.cwd || snap.cwd || null;
   const t = snap.terminal;
   return {
     kind: gone ? "tab" : "pane", at: now, until: now, agent: true, end: false, expired: true, exited: true,
     machine: snap.machine ?? null, space: snap.space, tab: snap.tab,
     panes: [{ terminal: t, cwd, title: snap.title ?? "", agent: true, focused: true, back: false }],
-    info: { [t]: { argv, name: d.name ?? null, labels, cwd, root: null, agent: { kind, depth: 0, args: line, session, cwd } } },
+    info: { [t]: { argv, name: d.name ?? null, labels, cwd, root: null, agent: { kind, depth: 0, args: line, session, cwd, ...(account && { account }) } } },
   };
 }
 

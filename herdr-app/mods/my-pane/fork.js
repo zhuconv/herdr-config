@@ -13,7 +13,8 @@
 // - omp: `omp --fork <session>`; `/rename <name> (fork)` is typed into the copy (omp cards the name
 //   with a model call, so it shows a few seconds later).
 // The copy keeps the flags that set how the session runs: model, permissions, sandbox, a session's
-// own settings (my-tabs reopen.js keeps the same when an agent starts again).
+// own settings (my-tabs reopen.js keeps the same when an agent starts again). And a Claude's copy
+// its account: a session moved to another one (/auth) is copied there, through `cswap run`.
 // Claude's session comes from Claude Code's own records (FIND), Codex's, agy's, Pi's and omp's from the labels
 // the hook (agent-plugin/shared/agent-note) puts on the pane, checked against their records, and
 // for Codex from the thread name its title shows (SAVED). A conversation the pane only shows,
@@ -44,46 +45,57 @@ export function claudeIn(argv) {
   return { attach: null };
 }
 
-// Claude Code's own records, printed one per line on the pane's machine. $1: the foreground
-// process; $2: what `claude attach` was given, or ""; $3: a session id, or "". Claude itself: its
-// entry in ~/.claude/sessions/<pid>.json (every running session's, kept by Claude: the session it
-// shows now, its folder and name). A background session: its job's state.json, found by the start
-// of its id (each job folder is named by the id's first 8 characters), or all of them for a name.
-// A session id: each entry in ~/.claude/sessions/ that holds it (a cluster's nodes share the home,
-// so the login node sees the entry of a Claude on a compute node, and old ones from earlier nodes).
-// JSON keeps newlines inside strings escaped, so dropping the file's own makes it one line.
-export const FIND = String.raw`c="$HOME/.claude" s=$3
-if [ -n "$s" ]; then
-  set -- "$c"/sessions/*.json
-elif [ -z "$2" ]; then
-  set -- "$c/sessions/$1.json"
-else
-  case $2 in
-    *[!0-9a-fA-F-]*) set -- "$c"/jobs/*/state.json ;;
-    *) set -- "$c"/jobs/"$(printf '%.8s' "$2")"*/state.json ;;
-  esac
-fi
-for f in "$@"; do
-  [ -f "$f" ] && { [ -z "$s" ] || grep -qF -- "$s" "$f"; } && { tr -d '\n' < "$f"; echo; }
+// Claude Code's own records, printed one per line on the pane's machine, each after its config
+// folder and a tab. $1: the foreground process; $2: what `claude attach` was given, or ""; $3: a
+// session id, or "". Claude itself: its entry in <config folder>/sessions/<pid>.json (every running
+// session's, kept by Claude: the session it shows now, its folder and name). A background session:
+// its job's state.json, found by the start of its id (each job folder is named by the id's first 8
+// characters), or all of them for a name. A session id: each entry in sessions/ that holds it (a
+// cluster's nodes share the home, so the login node sees the entry of a Claude on a compute node,
+// and old ones from earlier nodes). JSON keeps newlines inside strings escaped, so dropping the
+// file's own makes it one line.
+// The config folders: ~/.claude, then each account's own, <slot>-<email>, which `cswap run` gives a
+// session it runs as that account (/auth, since Claude Code ~2.1.347); on Linux they are under
+// $XDG_DATA_HOME. As my-tabs reopen.js and agent-deck-overview resume.js look, and the phone's hub.
+export const FIND = String.raw`pid=$1 at=$2 s=$3 x=$XDG_DATA_HOME
+[ -n "$x" ] || x="$HOME/.local/share"
+for c in "$HOME/.claude" "$HOME"/.claude-swap-backup/sessions/* "$x"/claude-swap/sessions/*; do
+  if [ -n "$s" ]; then
+    set -- "$c"/sessions/*.json
+  elif [ -z "$at" ]; then
+    set -- "$c/sessions/$pid.json"
+  else
+    case $at in
+      *[!0-9a-fA-F-]*) set -- "$c"/jobs/*/state.json ;;
+      *) set -- "$c"/jobs/"$(printf '%.8s' "$at")"*/state.json ;;
+    esac
+  fi
+  for f in "$@"; do
+    [ -f "$f" ] && { [ -z "$s" ] || grep -qF -- "$s" "$f"; } && { printf '%s\t' "$c"; tr -d '\n' < "$f"; echo; }
+  done
 done
 exit 0`;
 
 const isId = (s) => /^[0-9a-f-]{4,}$/i.test(s);
 
-// FIND's output → { session, cwd, name } (null: none). For `claude attach <x>` (or a session id):
-// the record whose session id starts with x, or that is named x; the latest one when several fit.
+// FIND's output → { session, cwd, name, account } (null: none). For `claude attach <x>` (or a session
+// id): the record whose session id starts with x, or that is named x. The latest one when several
+// fit: a process that crashed leaves its entry, under a number another account's session can get.
+// account: cswap's slot of the account the session runs as; left out for the machine's own login.
 export function pick(out, attach) {
   const recs = [];
   for (const line of String(out ?? "").split("\n")) {
+    const i = line.indexOf("\t");
     let r = null;
-    try { r = JSON.parse(line); } catch {}
-    if (r && typeof r === "object" && typeof r.sessionId === "string" && r.sessionId) recs.push(r);
+    try { r = JSON.parse(line.slice(i + 1)); } catch {}
+    if (r && typeof r === "object" && typeof r.sessionId === "string" && r.sessionId)
+      recs.push({ ...r, account: /\/sessions\/(\d+)-[^/]*$/.exec(line.slice(0, Math.max(i, 0)))?.[1] ?? null });
   }
-  const fits = attach ? recs.filter((r) => (isId(attach) ? r.sessionId.startsWith(attach) : r.name === attach)) : recs.slice(0, 1);
+  const fits = attach ? recs.filter((r) => (isId(attach) ? r.sessionId.startsWith(attach) : r.name === attach)) : recs;
   const when = (r) => (typeof r.updatedAt === "number" ? r.updatedAt : Date.parse(r.updatedAt) || Number(r.updatedAt) || 0);
   const r = fits.reduce((a, b) => (a && when(a) >= when(b) ? a : b), null);
   if (!r) return null;
-  return { session: r.sessionId, cwd: typeof r.cwd === "string" && r.cwd ? r.cwd : null, name: String(r.name ?? "").trim() || null };
+  return { session: r.sessionId, cwd: typeof r.cwd === "string" && r.cwd ? r.cwd : null, name: String(r.name ?? "").trim() || null, ...(r.account && { account: r.account }) };
 }
 
 // The copy's name, as Claude Code names its own forks: "<name> (fork)", then "(fork 2)", ...
@@ -123,18 +135,21 @@ export function keptFlags(kind, argv) {
   return out;
 }
 
-// The command that starts the copy: { kind, session, name, flags } → argv. Claude's copy is named
-// as it starts (unnamed, it would take the session's own name); Codex's and agy's once they run
-// (forkSteps). Codex's runs its session itself (--no-daemon), so the hook labels its pane and the
-// copy can be forked in turn. It also skips Codex's check for a newer Codex: while one is out,
-// Codex starts with a menu (update now, skip) instead of its box, so the copy would never be named.
+// The command that starts the copy: { kind, session, name, flags, account } → argv. Claude's copy is
+// named as it starts (unnamed, it would take the session's own name), and runs as the account its
+// session runs as: as another one, it stops at "This session belongs to another account" first.
+// Codex's and agy's are named once they run (forkSteps). Codex's runs its session itself
+// (--no-daemon), so the hook labels its pane and the copy can be forked in turn. It also skips
+// Codex's check for a newer Codex: while one is out, Codex starts with a menu (update now, skip)
+// instead of its box, so the copy would never be named.
 export function forkArgv(found) {
   const flags = found.flags ?? [];
   if (found.kind === "codex") return ["codex", "fork", "--no-daemon", "-c", "check_for_update_on_startup=false", ...flags, found.session];
   if (found.kind === "agy") return ["agy", "--conversation", found.session, ...flags];
   if (found.kind === "pi" || found.kind === "omp") return [found.kind, "--fork", found.session, ...flags];
   const name = forkName(found.name);
-  return ["claude", "--resume", found.session, "--fork-session", ...(name ? ["-n", name] : []), ...flags];
+  const claude = found.account ? ["cswap", "run", found.account, "--share-history", "--"] : ["claude"];
+  return [...claude, "--resume", found.session, "--fork-session", ...(name ? ["-n", name] : []), ...flags];
 }
 
 // What is typed into the copy once it runs, in order, each once its box shows empty: agy's /fork,

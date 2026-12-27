@@ -212,7 +212,7 @@ export default class Overview extends View {
 
   // agent-deck: Copy link on a Claude Code card: a herdr-resume:// link to its session
   // (resume.js). The session id is read on click: the pid of the terminal's program, then
-  // ~/.claude/sessions/<pid>.json on its machine. The icon says how it went for 2 s.
+  // Claude's sessions/<pid>.json on its machine. The icon says how it went for 2 s.
   copyLink(address, cx) {
     if (this.linkState?.address === address && this.linkState.state === "busy") return;
     const mark = (state, cx) => { this.linkState = { address, state }; cx.notify(); };
