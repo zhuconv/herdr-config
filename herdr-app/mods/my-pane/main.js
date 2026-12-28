@@ -4,10 +4,10 @@
 // agent's: the name it gave itself, as the Agents list shows it) or the
 // terminal's title, the folder, and the agent's status. Props from the app:
 // { pane, terminal }. Click: focus the pane.
-// my-pane (a clone of Herdr's pane 0.1.15): instead of split, zoom and close, two buttons, on
-// hover. Fork, for a pane running Claude, Codex or Antigravity (or showing one on a compute node,
-// through ssh): a copy of its conversation, started beside it and named "<name> (fork)"
-// (fork.js). Move to new tab, for a pane of a split: it gets a tab of its own (mods/my-tabs
+// my-pane (a clone of Herdr's pane 0.1.15): instead of split, zoom and close, buttons on hover.
+// Fork right and Fork below, for a pane running an agent fork.js can copy (or showing one on a
+// compute node, through ssh): a copy of its conversation, started on that side of it and named
+// "<name> (fork)". Move to new tab, for a pane of a split: it gets a tab of its own (mods/my-tabs
 // "split-out", which the tab bar's drags and right-click menus use too). Keys and the right-click
 // menu still split, zoom and close.
 
@@ -92,19 +92,20 @@ function where(p) {
   return `${machine} · ${cwd || "~"}`;
 }
 
-// Starts a copy of the conversation the pane shows, to its right, in the conversation's folder on
-// its machine, or on the host its agent runs on, and names it. null when it started and took its
-// name; why not when it didn't start; { title, body } when it started with something left to do.
+// Starts a copy of the conversation the pane shows, beside it (place: "right" or "down"), in the
+// conversation's folder on its machine, or on the host its agent runs on, and names it. null when
+// it started and took its name; why not when it didn't start; { title, body } when it started with
+// something left to do.
 // A pane hcs attached a shell on another machine to (fork.js shown): the conversation is the
 // attached terminal's, and the copy starts on that machine (`via`) in that folder (`here`, the
 // fallback folder everywhere below), attached beside the pane.
-async function startFork(p, cx) {
+async function startFork(p, cx, place) {
   const kind = agentOf(p);
   if (!kind) return "No agent runs in this pane.";
   // Only from a terminal on this computer, where hcs-open is.
   const shows = shown(p.terminal, p.cwd, terminals());
   const follow = shows.attached && !p.terminal.includes("/") && Boolean(machineOf(shows.address));
-  const where = { via: follow ? machineOf(shows.address) : null, here: follow ? shows.cwd : p.cwd };
+  const where = { via: follow ? machineOf(shows.address) : null, here: follow ? shows.cwd : p.cwd, place };
   const got = JSON.parse((await hc(["get", follow ? shows.address : p.terminal, "--json"])).stdout || "{}");
   const fg = got.foreground ?? {};
   if (kind === "claude") return forkClaude(p, got, fg, where);
@@ -112,7 +113,7 @@ async function startFork(p, cx) {
   const before = new Set(panes().filter((x) => x.tab === p.tab).map((x) => x.terminal));
   if (at?.host) {
     // On another host: copied there as its label says.
-    openBeside(p, remoteArgv(at.host, forkArgv({ kind, session: at.session, flags: [] }), at.cwd), where.here, where.via);
+    openBeside(p, remoteArgv(at.host, forkArgv({ kind, session: at.session, flags: [] }), at.cwd), where.here, where);
   } else {
     // Here: as the machine's records say (fork.js SAVED), since a label can be left by an agent
     // that ran in the terminal before.
@@ -125,7 +126,7 @@ async function startFork(p, cx) {
       : kind === "pi" || kind === "omp"
         ? `${kind === "pi" ? "Pi" : "oh-my-pi"} hasn't saved this session yet, or runs without Herdr's extension (agent-note). Send it a message, then fork.`
         : "Antigravity hasn't said which conversation this is yet. Send it a message, then fork.";
-    openBeside(p, forkArgv({ kind, session, flags: keptFlags(kind, fg.argv) }), cwd || at?.cwd || fg.cwd || where.here, where.via);
+    openBeside(p, forkArgv({ kind, session, flags: keptFlags(kind, fg.argv) }), cwd || at?.cwd || fg.cwd || where.here, where);
   }
   const copy = await appeared(cx, p.tab, before);
   if (!copy) return "The copy's pane didn't show up.";
@@ -146,23 +147,23 @@ async function forkClaude(p, got, fg, where) {
     const r = await exec("/bin/sh", ["-c", FIND, "sh", String(fg.pid), want.attach ?? ""], { on, timeout: 15000 });
     const found = pick(r.stdout, want.attach);
     if (!found) return "Claude Code has no record of the conversation in this pane.";
-    openBeside(p, forkArgv({ ...found, name: sessionName(p) ?? found.name, flags: keptFlags("claude", fg.argv) }), found.cwd ?? where.here, where.via);
+    openBeside(p, forkArgv({ ...found, name: sessionName(p) ?? found.name, flags: keptFlags("claude", fg.argv) }), found.cwd ?? where.here, where);
     return null;
   }
   const away = elsewhere(got.labels);
   if (!away) return "Claude isn't running in this pane.";
   const r = await exec("/bin/sh", ["-c", FIND, "sh", "", "", away.session], { on, timeout: 15000 });
   const found = pick(r.stdout, away.session) ?? { session: away.session, cwd: null, name: null };
-  openBeside(p, remoteArgv(away.host, forkArgv({ ...found, name: sessionName(p) ?? found.name }), found.cwd ?? away.cwd), where.here, where.via);
+  openBeside(p, remoteArgv(away.host, forkArgv({ ...found, name: sessionName(p) ?? found.name }), found.cwd ?? away.cwd), where.here, where);
   return null;
 }
 
-// argv in a pane to the right, in dir; on `via` (another machine, for a pane hcs attached) through
-// hcs-open there, the new pane's own folder being this pane's.
-function openBeside(p, argv, dir, via = null) {
+// argv in a pane beside this one (place), in dir; on `via` (another machine, for a pane hcs
+// attached) through hcs-open there, the new pane's own folder being this pane's.
+function openBeside(p, argv, dir, { via, place }) {
   run("pane.focus", { pane: p.pane });
-  if (via) run("terminal.open", { argv: hcsOpen(home(), via, dir, argv), place: "right", ...(p.cwd ? { folder: p.cwd } : {}) });
-  else run("terminal.open", { argv, place: "right", ...(dir ? { folder: dir } : {}) });
+  if (via) run("terminal.open", { argv: hcsOpen(home(), via, dir, argv), place, ...(p.cwd ? { folder: p.cwd } : {}) });
+  else run("terminal.open", { argv, place, ...(dir ? { folder: dir } : {}) });
 }
 
 // The terminal of the pane that terminal.open just made in this tab (it says nothing back).
@@ -258,13 +259,13 @@ export default class Pane extends View {
       .child(svg(`mods/my-pane/${icon}.svg`).size(14));
   }
 
-  fork(p, cx) {
+  fork(p, cx, place) {
     if (this.forking) return;
     this.forking = true;
     cx.notify();
     cx.spawn(async (cx) => {
       let out;
-      try { out = await startFork(p, cx); } catch (e) { out = String(e?.message ?? e); }
+      try { out = await startFork(p, cx, place); } catch (e) { out = String(e?.message ?? e); }
       this.forking = false;
       cx.notify();
       if (typeof out === "string") notify({ title: "Couldn't fork", body: out, level: "warning" });
@@ -305,7 +306,9 @@ export default class Pane extends View {
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
       .when(this.hovered && agent, el => el
-        .child(this.button(t, `ph-fork-${pane}`, "fork", "Fork: a copy of this conversation, beside it", (cx) => this.fork(p, cx))
+        .child(this.button(t, `ph-fork-right-${pane}`, "fork-right", "Fork right: a copy of this conversation, to its right", (cx) => this.fork(p, cx, "right"))
+          .when(this.forking, b => b.opacity(0.4)))
+        .child(this.button(t, `ph-fork-down-${pane}`, "fork-down", "Fork below: a copy of this conversation, under it", (cx) => this.fork(p, cx, "down"))
           .when(this.forking, b => b.opacity(0.4))))
       .when(this.hovered && split, el => el
         .child(this.button(t, `ph-out-${pane}`, "pop-out", "Move to new tab", () => run(`my-tabs.split-out ${p.terminal}`))));

@@ -5,10 +5,13 @@
 // tab; the active tab's × always closes the tab. Neither ends terminals: they are parked
 // (terminal.park: no pane, still running) and the pane or tab is remembered.
 // `my-tabs.reopen` takes the most recently closed one and gives its terminals the
-// herdr.space / herdr.tab labels again (the same ids). A pane rejoins its tab as a split
-// (Herdr picks where). A tab comes back with its position and name, a space that went with
-// its last tab with its id, name and position; then the closed pane, or the pane that had
-// focus, gets focus. Again reopens the one closed before it.
+// herdr.space / herdr.tab labels again (the same ids). A pane goes back where it was in its
+// tab's splits, with the room it had: ⌘W notes the tab's layout before the pane goes, and
+// reopen writes the pane back into it (layoutdoc.js restoreLayout) before Herdr sees the
+// labels; only when that can't be done does Herdr pick the place. A split tab comes back with
+// its splits, any tab with its position and name, a space that went with its last tab with its
+// id, name and position; then the closed pane, or the pane that had focus, gets focus. Again
+// reopens the one closed before it.
 //
 // Parked terminals end after a grace period: 10 min with an agent, 1 min otherwise (so a
 // server's port frees soon). Reopened after that, it gets new terminals in the same
@@ -36,7 +39,8 @@
 // or worker hc started, a fork), Ctrl+C or /exit ends the terminal and Herdr removes the pane, the
 // tab with its last one. main.js notices the pane go, and hc's record of the terminal says it ended
 // by itself; that is a record here too (exitRecord), ended from the start, so ⌘⇧W resumes the
-// agent's session in its folder and tab. Killed ones (a close that ends at once) stay closed.
+// agent's session in its folder and tab, in the pane's place there as last read (look). Killed
+// ones (a close that ends at once) stay closed.
 // Whichever way an agent comes back, a session already running again elsewhere isn't started
 // twice: its pane gets focus instead.
 //
@@ -46,11 +50,13 @@
 // when they end.
 import { descendants, endEach } from "./workers.js";
 import { attachedOf, hcsOpen, BG } from "./projects.js";
+import { tabLayout, restoreLayout, renameTerminal } from "./layoutdoc.js";
 
 const AGENT_GRACE = 10 * 60 * 1000;
 const OTHER_GRACE = 60 * 1000;
 const KEEP = 20; // closed tabs remembered
 const MAX_AGE = 24 * 3600 * 1000;
+const DOC = "herdr-app"; // the core document with a machine's spaces, tabs and splits (layoutdoc.js)
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 const SHELLS = new Set(["zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "xonsh", "elvish"]);
 // How a terminal ended by itself (hc's reason): its program exited, or died of a signal.
@@ -293,7 +299,7 @@ export function paneSnap(p, s, t) {
  *  (note.session) in its folder (note.cwd). null when it shouldn't come back that way: still
  *  running (parked, moved), killed, not the terminal's own program, its conversation on another
  *  host (note.host: a compute node behind ssh), no session known, or a login node.
- *  gone: its tab went with it. */
+ *  gone: its tab went with it. snap.layout: its tab's splits while it was in them (lastLayout). */
 export function exitRecord(snap, d, now = Date.now(), gone = false) {
   if (!snap?.terminal || !d || d.state === "live" || !ENDED.has(d.reason)) return null;
   if (NO_AGENTS.includes(snap.machine ?? "")) return null;
@@ -312,17 +318,20 @@ export function exitRecord(snap, d, now = Date.now(), gone = false) {
   const t = snap.terminal;
   return {
     kind: gone ? "tab" : "pane", at: now, until: now, agent: true, end: false, expired: true, exited: true,
-    machine: snap.machine ?? null, space: snap.space, tab: snap.tab,
+    machine: snap.machine ?? null, space: snap.space, tab: snap.tab, layout: gone ? null : snap.layout ?? null,
     panes: [{ terminal: t, cwd, title: snap.title ?? "", agent: true, focused: true, back: false }],
     info: { [t]: { argv, name: d.name ?? null, labels, cwd, root: null, agent: { kind, depth: 0, args: line, session, cwd, ...(account && { account }) } } },
   };
 }
 
 export class Reopener {
-  // h: the herdr functions it uses; store: get/set strings (the mod copy's localStorage).
+  // h: the herdr functions it uses, and core (a call to herdr-core: main.js coreCall); store:
+  // get/set strings (the mod copy's localStorage).
   constructor(h, store) {
     this.h = h;
     this.store = store;
+    this.docs = new Map(); // machine -> its layout document as last read
+    this.looked = new Map(); // machine -> what look() saw of its split tabs
     this.closed = [];
     try {
       const v = JSON.parse(store.get("closed") ?? "[]");
@@ -334,29 +343,61 @@ export class Reopener {
     try { this.store.set("closed", JSON.stringify(this.closed)); } catch {}
   }
 
+  spaceOf(tab) {
+    return this.h.spaces().find((s) => s.tabs.some((t) => t.id === tab)) ?? null;
+  }
+
   ready(machine) {
     const m = this.h.machines().find((x) => (x.name ?? null) === machine);
     return machine === null ? !m || m.layout === "ready" : m?.layout === "ready";
   }
 
+  // A machine's layout document, { value, version }; null when it can't be read.
+  async read(machine) {
+    let got = null;
+    try { got = (await this.h.core("doc.get", { name: DOC, ...(machine ? { on: machine } : {}) }))?.result ?? null; } catch {}
+    if (got) this.docs.set(machine ?? null, got.value);
+    return got;
+  }
+
+  // A tab's layout (layoutdoc.js tabLayout) in its machine's document as last read.
+  lastLayout(machine, id) {
+    return tabLayout(this.docs.get(machine ?? null), local(id));
+  }
+
+  // Every render: has the documents with split tabs that hold an agent read again when such a tab
+  // changes, so that the place of an agent's pane is known when it goes by itself. Herdr says
+  // nothing of a dragged divider, so a move of focus in such a tab counts as a change too.
+  look(cx) {
+    const f = this.h.focused(), all = this.h.panes(), was = this.looked;
+    this.looked = new Map();
+    for (const s of this.h.spaces()) for (const t of s.tabs ?? []) {
+      const mine = all.filter((p) => p.tab === t.id);
+      if (mine.length < 2 || !mine.some((p) => p.terminal && (p.app || p.program?.agent))) continue;
+      const now = [t.id, s.named && s.name, t.named && t.name, f?.tab === t.id && f.pane, ...mine.map((p) => p.pane)];
+      this.looked.set(s.machine ?? null, `${this.looked.get(s.machine ?? null) ?? ""}${JSON.stringify(now)}`);
+    }
+    for (const [machine, now] of this.looked) if (now !== was.get(machine)) cx.spawn(async (cx) => {
+      await cx.sleep(300); // several changes in a row: read once, after the last
+      if (this.looked.get(machine) === now) await this.read(machine);
+    });
+  }
+
   // ⌘W: the focused pane when its tab has other panes, else the whole tab (the space goes
-  // with its last tab). `id` names a tab ("tb…": the tab's ×) or a pane ("p…") instead.
+  // with its last tab). `id` names a tab (the tab's ×) or a pane instead.
   // back: the workers among its terminals (main.js); end: "End all"; to: the
-  // name of the one that started the workers, for the toast.
+  // name of the one that started the workers, for the toast. In a split tab, a promise: done once
+  // the panes have gone, so the next ⌘W, or a ⌘⇧W at once, finds them gone.
   close(cx, id, { back = new Set(), end = false, to = null } = {}) {
     const all = this.h.panes();
-    let pane = null, tabId = null;
-    if (id && local(id).startsWith("p")) {
-      pane = all.find((p) => p.pane === id) ?? null;
-      tabId = pane?.tab ?? null;
-    } else if (id) tabId = id;
-    else {
+    let pane = all.find((p) => p.pane === id) ?? null, tabId = pane?.tab ?? id;
+    if (!id) {
       const f = this.h.focused();
       tabId = f?.tab ?? null;
       const mine = all.filter((p) => p.tab === tabId);
       if (mine.length > 1) pane = mine.find((p) => p.pane === f?.pane) ?? null;
     }
-    const space = this.h.spaces().find((s) => s.tabs.some((t) => t.id === tabId));
+    const space = this.spaceOf(tabId);
     const tab = space?.tabs.find((t) => t.id === tabId);
     if (!tab) {
       this.h.run("tab.close", tabId ? { id: tabId } : {});
@@ -386,14 +427,30 @@ export class Reopener {
       info: {},
     };
     const n = end ? descendants(this.h.terminals(), ending.map((p) => p.terminal)).length : 0;
-    for (const p of terms) this.h.run("terminal.park", { terminal: p.terminal });
-    this.closed.push(rec);
-    this.prune();
-    this.save();
-    if (!ending.length) this.h.notify({ title: to ? `Sent “${title(rec)}” back to ${to}` : `“${title(rec)}” keeps running`, body: "⌘⇧W or ⌘⇧T shows it again.", timeout: 4000 });
-    else if (n) this.h.notify({ title: `Closed “${title(rec)}”`, body: `⌘⇧W or ⌘⇧T reopens it. It and its ${n === 1 ? "worker" : `${n} workers`} end in ${agent ? "10 minutes" : "a minute"}.`, timeout: 5000 });
-    else if (agent) this.h.notify({ title: `Closed “${title(rec)}”`, body: "⌘⇧W or ⌘⇧T reopens it. Its agent keeps running for 10 minutes.", timeout: 4000 });
-    cx.spawn(async (cx) => this.settle(cx, rec, !pane && inTab.length > terms.length));
+    const park = (cx) => {
+      for (const p of terms) this.h.run("terminal.park", { terminal: p.terminal });
+      this.closed.push(rec);
+      this.prune();
+      this.save();
+      if (!ending.length) this.h.notify({ title: to ? `Sent “${title(rec)}” back to ${to}` : `“${title(rec)}” keeps running`, body: "⌘⇧W or ⌘⇧T shows it again.", timeout: 4000 });
+      else if (n) this.h.notify({ title: `Closed “${title(rec)}”`, body: `⌘⇧W or ⌘⇧T reopens it. It and its ${n === 1 ? "worker" : `${n} workers`} end in ${agent ? "10 minutes" : "a minute"}.`, timeout: 5000 });
+      else if (agent) this.h.notify({ title: `Closed “${title(rec)}”`, body: "⌘⇧W or ⌘⇧T reopens it. Its agent keeps running for 10 minutes.", timeout: 4000 });
+      cx.spawn(async (cx) => this.settle(cx, rec, !pane && inTab.length > terms.length));
+    };
+    if (inTab.length < 2) return park(cx);
+    return new Promise((done) => cx.spawn(async (cx) => {
+      try {
+        // Where they are, read before they go. A machine slow to answer doesn't hold ⌘W up: after
+        // half a second, its last document read will do.
+        await Promise.race([this.read(rec.machine), cx.sleep(500)]);
+        rec.layout = this.lastLayout(rec.machine, tab.id);
+        park(cx);
+        const going = () => this.h.panes().some((p) => p.terminal && terms.some((x) => x.terminal === p.terminal));
+        for (let i = 0; i < 40 && going(); i++) await cx.sleep(25);
+      } finally {
+        done();
+      }
+    }));
   }
 
   // An agent that ended by itself (exitRecord, from main.js): ⌘⇧W resumes it.
@@ -417,7 +474,8 @@ export class Reopener {
       this.save();
       if (!rec.panes.length) return;
     }
-    if (mods && this.h.spaces().some((s) => s.tabs.some((t) => t.id === rec.tab.id))) this.h.run("tab.close", { id: rec.tab.id, confirmed: true });
+    // Not when ⌘⇧T already brought them back into it.
+    if (mods && this.closed.includes(rec) && this.spaceOf(rec.tab.id)) this.h.run("tab.close", { id: rec.tab.id, confirmed: true });
     for (const p of rec.panes) {
       try {
         const d = JSON.parse((await this.h.hc(["get", p.terminal, "--json"])).stdout || "{}");
@@ -463,7 +521,7 @@ export class Reopener {
     }
     const had = {
       space: this.h.spaces().some((s) => s.id === rec.space.id),
-      tab: this.h.spaces().some((s) => s.tabs.some((t) => t.id === rec.tab.id)),
+      tab: Boolean(this.spaceOf(rec.tab.id)),
     };
     const live = new Map(this.h.terminals().map((t) => [t.address, t]));
     const shown = new Set(this.h.panes().map((p) => p.terminal).filter(Boolean));
@@ -481,10 +539,7 @@ export class Reopener {
     const twins = []; // agents whose session already runs again in another terminal
     for (const p of rec.panes) {
       if (shown.has(p.terminal)) continue; // already shown again some other way
-      if (live.get(p.terminal)?.state === "live") {
-        const r = await this.h.hc(["label", p.terminal, `herdr.space=${local(rec.space.id)}`, `herdr.tab=${local(rec.tab.id)}`]);
-        if (r.code === 0) { back[p.terminal] = p.terminal; continue; }
-      }
+      if (live.get(p.terminal)?.state === "live" && (await this.runs(p.terminal))) { back[p.terminal] = p.terminal; continue; }
       const info = rec.info?.[p.terminal] ?? null;
       const twin = runningAs(this.h.terminals(), (info?.hcs ?? info)?.agent?.session, p.terminal);
       if (twin) { twins.push(twin); continue; }
@@ -492,9 +547,12 @@ export class Reopener {
       const address = await this.start(rec, info, how);
       if (address) {
         back[p.terminal] = address;
+        // Panes closed before this one find it beside them by the terminal it has now.
+        for (const r of this.closed) if (r.machine === rec.machine) renameTerminal(r.layout, local(p.terminal), local(address));
         if (how.note) notes.push(how.note);
       }
     }
+    this.save();
     if (twins.length) notes.push(`Already running: ${twins.map((t) => t.name || t.address).join(", ")}. Not started twice.`);
     if (!Object.keys(back).length) {
       if (twins.length) {
@@ -505,38 +563,71 @@ export class Reopener {
       this.h.notify({ title: `Couldn't reopen “${title(rec)}”`, level: "warning", timeout: 5000 });
       return;
     }
+    await this.show(cx, rec, back);
     await this.arrange(cx, rec, had, back);
     if (notes.length) this.h.notify({ title: `Reopened “${title(rec)}”`, body: notes.join("\n"), level: "warning", timeout: 12000 });
   }
 
-  // A new terminal for one that has ended, in the closed tab's space and tab ids. Its
-  // address, or null when it couldn't start.
+  // Whether a terminal still runs, as its core says now (terminals() can be a moment behind).
+  async runs(terminal) {
+    try { return JSON.parse((await this.h.hc(["get", terminal, "--json"])).stdout || "{}").state === "live"; } catch { return false; }
+  }
+
+  // Shows terminals in the closed tab again. First each goes back to its place in the tab's
+  // splits, in one write to the machine's layout (layoutdoc.js restoreLayout): the screen goes
+  // straight to the result. Then its labels, which name the tab and space it's in, and hc's keep,
+  // which Herdr gives every pane. By the labels Herdr shows a terminal its layout doesn't have,
+  // beside the tab's last pane or in a new tab: so do these when they have no place noted, or it
+  // couldn't be written. Labelled before Herdr has read the write (up to 5 s), they would get such
+  // a place first, and a notice that the layout changed elsewhere.
+  async show(cx, rec, back) {
+    const closed = new Map(Object.entries(back).map(([was, now]) => [local(was), local(now)]));
+    for (let i = 0; rec.layout && i < 3; i++) {
+      const got = await this.read(rec.machine);
+      const value = got && restoreLayout(got.value, rec.layout, closed);
+      if (!value) break;
+      const set = await this.h.core("doc.set", { name: DOC, value, version: got.version, ...(rec.machine ? { on: rec.machine } : {}) }).catch(() => null);
+      if (set?.error?.data?.kind === "conflict") continue; // someone else wrote meanwhile: again, from what's there now
+      const shown = () => { const now = this.h.panes().map((p) => p.terminal); return Object.values(back).every((t) => now.includes(t)); };
+      for (let j = 0; set?.result && j < 200 && !shown(); j++) await cx.sleep(25);
+      break;
+    }
+    const space = local((this.spaceOf(rec.tab.id) ?? rec.space).id); // the tab may be in another one by now
+    await Promise.all(Object.values(back).map(async (t) => {
+      try {
+        await this.h.hc(["label", t, `herdr.space=${space}`, `herdr.tab=${local(rec.tab.id)}`]);
+        await this.h.hc(["keep", t]);
+      } catch (err) {
+        console.log("my-tabs reopen: show", t, String(err?.message ?? err));
+      }
+    }));
+  }
+
+  // A new terminal for one that has ended; show() puts it in the closed tab. Its address, or null
+  // when it couldn't start.
   async start(rec, info, how) {
     const m = rec.machine;
     const own = !how.note; // its labels and name only when it really comes back
     const taken = info?.name && this.h.terminals().some((t) => t.state === "live" && t.name === info.name && machineOf(t.address) === m);
-    // Its own labels, and its pin in the Agents list; not where Herdr showed it (set above).
+    // Its own labels, and its pin in the Agents list; not where Herdr showed it (show sets that).
     const labels = own ? Object.entries(info?.labels ?? {}).filter(([k]) => (!k.startsWith("herdr.") || k === "herdr.pinned") && k !== "where") : [];
     const args = ["run", "--bg", "--no-parent", ...(m ? ["--on", m] : []),
-      "--label", `herdr.space=${local(rec.space.id)}`, "--label", `herdr.tab=${local(rec.tab.id)}`,
       ...labels.flatMap(([k, v]) => ["--label", `${k}=${v}`]),
       ...(own && info?.name && !taken ? ["--name", info.name] : [])];
     let r = await this.h.hc([...args, ...(how.cwd ? ["--cwd", how.cwd] : []), "--", ...how.argv]);
     if (r.code !== 0 && how.cwd) r = await this.h.hc([...args, "--", ...how.argv]); // its folder is gone
-    if (r.code !== 0) {
-      console.log("my-tabs reopen: start", r.stderr || r.stdout);
-      return null;
-    }
-    try { return JSON.parse(r.stdout).address || "started"; } catch { return "started"; }
+    let address = null;
+    if (r.code === 0) try { address = JSON.parse(r.stdout).address ?? null; } catch {}
+    if (!address) console.log("my-tabs reopen: start", r.stderr || r.stdout);
+    return address;
   }
 
   // Once it shows again: the space's name and place if the space had gone, the tab's if the
   // tab had, then select the tab and focus the closed pane (for a tab, the one with focus).
   async arrange(cx, rec, had, back) {
     const id = rec.tab.id;
-    const where = () => this.h.spaces().find((s) => s.tabs.some((t) => t.id === id));
-    for (let i = 0; i < 60 && !where(); i++) await cx.sleep(150);
-    const s = where();
+    for (let i = 0; i < 60 && !this.spaceOf(id); i++) await cx.sleep(150);
+    const s = this.spaceOf(id);
     if (!s) return;
     if (!had.space) {
       if (rec.space.named && !s.named) this.h.run("space.rename", { id: s.id, name: rec.space.name });
@@ -553,6 +644,9 @@ export class Reopener {
     const target = f && back[f.terminal];
     if (!target) return;
     for (let i = 0; i < 20 && !this.h.panes().some((p) => p.terminal === target); i++) await cx.sleep(150);
+    // A zoomed pane there would hand its zoom to the one that gets focus: the splits show instead.
+    const zoomed = this.h.panes().find((p) => p.tab === id && p.zoomed);
+    if (zoomed) this.h.run("pane.zoom", { pane: zoomed.pane });
     if (this.h.panes().some((p) => p.terminal === target)) this.h.run("pane.focus", { terminal: target });
   }
 

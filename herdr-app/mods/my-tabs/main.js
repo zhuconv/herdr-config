@@ -125,7 +125,7 @@ export default class Tabs extends View {
       if (name === "tab.rename") this.namer.expect(args?.id, args?.name);
       return run(name, args);
     };
-    this.reopen = new Reopener({ spaces, panes, terminals, focused, machines, run: runOwn, hc, exec, notify, home },
+    this.reopen = new Reopener({ spaces, panes, terminals, focused, machines, run: runOwn, hc, exec, notify, home, core: coreCall },
       { get: (k) => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) });
     this.agentPanes = null; // each agent pane's paneSnap as last drawn: an agent that ends by itself can come back
     this.commands = cx.spawn(async (cx) => {
@@ -140,14 +140,14 @@ export default class Tabs extends View {
             const arg = c.slice(6).trim();
             if (arg.startsWith("kill ")) this.killPane(arg.slice(5).trim());
             else if (arg.startsWith("space ")) this.closeSpace(arg.slice(6).trim());
-            else this.closeTab(cx, arg || null);
+            else await this.closeTab(cx, arg || null);
           }
           else if (c.startsWith("close-confirmed ") || c.startsWith("close-end ")) {
             const end = c.startsWith("close-end ");
             const arg = c.slice(end ? 10 : 16).trim();
             if (arg.startsWith("kill ")) await this.endPane(cx, arg.slice(5).trim(), end);
             else if (arg.startsWith("space ")) await this.endSpace(cx, arg.slice(6).trim(), end);
-            else this.closeTab(cx, arg, true, end);
+            else await this.closeTab(cx, arg, true, end);
           }
           // "new-tab [<tab>]": ⌘T, and the tab menu's New tab (mods/my-menu) with its tab.
           else if (c === "new-tab" || c.startsWith("new-tab ")) this.newTab(c.slice(8).trim() || null);
@@ -578,9 +578,10 @@ export default class Tabs extends View {
     const shown = new Set(all.map((p) => p.terminal).filter(Boolean));
     for (const [terminal, snap] of before) {
       if (now.has(terminal) || shown.has(terminal)) continue;
+      const layout = this.reopen.lastLayout(snap.machine, snap.tab.id); // before look() has it read again
       cx.spawn(async (cx) => {
         await cx.sleep(0);
-        await this.checkExit(snap);
+        await this.checkExit({ ...snap, layout });
       });
     }
   }
@@ -615,8 +616,9 @@ export default class Tabs extends View {
   // ⌘W, a tab's ×, the tab menu's Close: reopen.js parks the pane, or the tab with its last pane.
   // When that takes the shown tab away, the bar's neighbour (projects.js replacement) is shown
   // first, so Herdr never shows the next tab of the space (maybe another project's) in between.
-  // id: a tab ("tb…") or a pane ("p…"); none: the focused pane, or its tab if it's alone there.
-  // confirmed: the dialog below already asked; end: it said "End all".
+  // id: a tab or a pane; none: the focused pane, or its tab if it's alone there.
+  // confirmed: the dialog below already asked; end: it said "End all". What it gives back can be
+  // awaited (reopen.js close).
   closeTab(cx, id, confirmed = false, end = false) {
     // ⌘W in a peek (peek.js, or Herdr's terminal.peek) closes the peek, the top dialog, and
     // leaves the tab under it: the peek's terminal has the keyboard, which focused() reports
@@ -634,7 +636,7 @@ export default class Tabs extends View {
       else this.offline(at);
       return;
     }
-    const f = focused(), all = panes(), pane = id && String(id).split("/").pop().startsWith("p");
+    const f = focused(), all = panes(), pane = id && all.some((p) => p.pane === id);
     const tabId = id ? (pane ? all.find((p) => p.pane === id)?.tab : id) : f?.tab;
     const mine = all.filter((p) => p.tab === tabId);
     const whole = (id && !pane) || mine.length <= 1 || (!id && !mine.some((p) => p.pane === f?.pane));
@@ -662,8 +664,7 @@ export default class Tabs extends View {
     if (boss && whole && tabId && tabId === f?.tab) {
       this.lastShown = null;
       run("pane.focus", { pane: boss.pane });
-      this.reopen.close(cx, id ?? tabId, opts);
-      return;
+      return this.reopen.close(cx, id ?? tabId, opts);
     }
     const shown = this.lastShown;
     if (whole && tabId && tabId === f?.tab && shown?.tab === tabId) {
@@ -672,11 +673,10 @@ export default class Tabs extends View {
       if (to) {
         this.lastShown = null;
         select(to);
-        this.reopen.close(cx, id ?? tabId, opts);
-        return;
+        return this.reopen.close(cx, id ?? tabId, opts);
       }
     }
-    this.reopen.close(cx, id, opts);
+    return this.reopen.close(cx, id, opts);
   }
 
   // A terminal's name as the bar names it, else its hc name, else its address.
@@ -1409,9 +1409,11 @@ export default class Tabs extends View {
     // Herdr redraws the bar when focus moves (it reads focused()): this is where moves are noted.
     this.visit();
     this.track();
-    // And when tabs and panes change: a tab a person renamed, an agent's pane gone by itself.
+    // And when tabs and panes change: a tab a person renamed, an agent's pane gone by itself, and
+    // where the others are.
     this.noteRenames(cx);
     this.noteExits(cx);
+    this.reopen.look(cx);
     // And when panes change, or the window comes to the front: which session each attach pane
     // shows, and which finished one you're looking at now.
     const terms = terminals();

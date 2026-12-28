@@ -49,8 +49,8 @@
 | **全局 `⌘G` 跳转与边框光晕** | 配合 Raycast 在任意 App 按 `⌘G` 直达最近响铃的窗格；目标窗格边框外亮起同色呼吸光晕后淡出，在多分屏里也能一眼定位。 |
 | **安静的 Agent（Bg 分组）** | 点 Agents 列表某一行上的铃铛，就把这个 Agent 放进底部的 *Bg* 分组：状态照常更新，但它完成时不响铃、不弹通知、不推送到手机，`⌘G` 也跳过它；只有它需要你时照常响铃，并移到 *Needs you*。 |
 | **Pinned 拖动排序** | 在 Agents 列表里上下拖动置顶的 Agent，就能调整 *Pinned* 的顺序，手感和拖动 Project 一样；此后不论状态怎么变，顺序都不动，所有 Herdr 客户端看到的一样，新置顶的排在最后。 |
-| **退出后原位接回（`⌘⇧T`）** | 独占窗格的 Agent 退出（`Ctrl+C`、`/exit`、崩溃）时自动收起窗格；按 `⌘⇧T` 直接在原位置接回对话（`claude --resume`、`agy --conversation`、`pi --session`、`omp --resume`），若已在别处运行则直接跳转不重开。 |
-| **一键 Fork（含 Slurm 节点）** | 鼠标悬停 Claude 窗格头点 **Fork**（`--resume <id> --fork-session`）即可在旁侧分出 `<名字> (fork)` 副本——`claude attach` 后台会话及 Slurm 计算节点上的会话同样支持（副本自动开在同一计算节点上）。Codex、`agy`、Pi（`--fork` 后 `/name`）和 `omp`（`--fork` 后 `/rename`）也一样能 Fork。 |
+| **退出后原位接回（`⌘⇧T`）** | 独占窗格的 Agent 退出（`Ctrl+C`、`/exit`、崩溃）时自动收起窗格；按 `⌘⇧T` 直接在原位置接回对话（`claude --resume`、`agy --conversation`、`pi --session`、`omp --resume`），若已在别处运行则直接跳转不重开。用 `⌘W` 关掉的窗格也回到分屏里原来的位置和大小，关掉的分屏 Tab 连同分屏一起恢复。 |
+| **一键 Fork（含 Slurm 节点）** | 鼠标悬停 Claude 窗格头点 **Fork right** 或 **Fork below**（`--resume <id> --fork-session`）即可在右侧或下方分出 `<名字> (fork)` 副本——`claude attach` 后台会话及 Slurm 计算节点上的会话同样支持（副本自动开在同一计算节点上）。Codex、`agy`、Pi（`--fork` 后 `/name`）和 `omp`（`--fork` 后 `/rename`）也一样能 Fork。 |
 | **划选一段话来解释** | 在 Claude Code 窗格里按住左键划过一段话，再点右键，选 **Explain in codex** 或 **Explain in agy**（装了 Pi / `omp` 的话还有 **in pi** / **in omp**）：对应的 Agent 作为这个 Claude 的子会话启动，并立刻弹出 Peek 窗口，收到的第一条消息是 `Read <机器>/<终端> session, named <会话名>. explain "<选中的话>"`。它没有标签页（点 *keep* 才会变成标签页），和那个 Claude 在同一台机器、同一个目录里运行，在 Agents 列表里挂在它下面，点一下可以再次 Peek；退出 Agent 或那个 Claude 结束时它就结束，会话名是 `explain-<会话名>`。 |
 | **后台会话感知与静默压缩** | `claude attach` 会话在 Mac 和服务器上均同步显示 *工作中 / 需要你 / 已完成* 并支持 `⌘G`；空闲自动压缩与 `/compact` 自动清掉瞬态标记，绝不误报“已完成”通知。 |
 | **三端一致的状态栏** | Claude Code 和 `agy` 在输入框下显示同一行：模型（Claude 用它的陶土橙，`agy` 用蓝色）、上下文用了多少、目录与 git 分支（有改动时带 `*`）、会话时长、effort，以及套餐的周用量和重置时间（`agy` 显示当前模型那一组的：Gemini，或 Claude 和 GPT）。目录前的 ⚡ 表示跳过了权限确认。Codex 用它自带的状态栏项目，顺序相同，带颜色，主题是 Catppuccin Mocha。 |
@@ -86,7 +86,7 @@
 | `⌃Tab`、`⌃⇧Tab` | 按最近使用顺序在窗格间切换（带 Prompt / 回复预览卡片） |
 | `⌘G` | 跳到最近响铃的 Agent（配合 Raycast 支持全局任意 App 触发） |
 | `⌘`+点击文件路径 | 在 Typort Desktop 里打开（本机或任意服务器上的终端都行） |
-| `⌘W` / `⌘⇧T` (`⌘⇧W`) | 依次关闭窗格 → Tab → Space / 恢复刚关项并原位接回已退出 Agent |
+| `⌘W` / `⌘⇧T` (`⌘⇧W`) | 依次关闭窗格 → Tab → Space / 在原位恢复刚关项并接回已退出 Agent |
 | `⌘T` | 在当前 Space 新建 Tab |
 | `⌘H` `⌘J` `⌘K` `⌘L` | 在分屏窗格间左 / 下 / 上 / 右移动焦点 |
 
@@ -168,7 +168,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `herdr-app/mods/my-projects/` | 跨机器 Projects 面板、`optwatch.c`（`⌥` 键编号提示辅助程序）、`title.js`（ActivityWatch 窗口标题同步）及 `sortable.js`（拖动排序，*Pinned* 共用）。 |
 | `herdr-app/mods/my-tabs/` | 单项目标签栏、无闪烁合并分屏（`layoutdoc.js`）、Tab 改名同步会话名（`rename.js`）、关闭恢复与退出重连（`reopen.js`）、关闭 Manager 确认（`ask.js`、`workers.js`）、划选解释（`explain.js`）、`⌘G` 定位计算（`waiting.js`、`glow.js`）、后台任务监听（`jobs.js`）及升级自检（`updatecheck.js`）。 |
 | `herdr-app/mods/my-agents/`、`my-peek/` | Agents 列表（`agent · space`、Worker 树状挂载、机器标识、悬停 *Keep as tab*、安静的 *Bg* 分组、可拖动排序的 *Pinned*）及支持跨机器的 Worker Peek 顶栏。 |
-| `herdr-app/mods/my-pane/`、`my-menu/` | 悬停显示 **Fork**（支持本机与 Slurm 计算节点）和 **Move to new tab** 的窗格头，以及分屏/Worker 右键菜单；在 Claude 窗格里选中文字时，菜单里多出 Explain（`selected.js`）。 |
+| `herdr-app/mods/my-pane/`、`my-menu/` | 悬停显示 **Fork right** / **Fork below**（支持本机与 Slurm 计算节点）和 **Move to new tab** 的窗格头，以及分屏/Worker 右键菜单；在 Claude 窗格里选中文字时，菜单里多出 Explain（`selected.js`）。 |
 | `herdr-app/mods/my-glow/`、`my-toast/`、`my-chrome/` | `⌘G` 窗格外框呼吸光晕、带真实会话名的右下角通知（完成提示音也由它播放：Herdr 自己的设成了静音文件，*Bg* 分组的 Agent 因此不响）、去 Logo 的紧凑侧栏顶条。 |
 | `herdr-app/mods/my-typort/` | `⌘`+点击处理（`link.js`）：经 `hc` 在被点终端所在的机器上运行 `typort <文件>`（`open.js`：在那边跑的脚本和取路径的逻辑）。 |
 | `herdr-app/mods/my-files/`、`my-changes/` | Herdr 自带 Files 和 Changes 面板的副本（Herdr 每次启动都会恢复它自己的版本）。只改了一处：在用 `hcs` 连到另一台机器 shell 的 pane 里，面板显示那台机器上的目录而不是本机的，Changes 也在那边提交。 |
