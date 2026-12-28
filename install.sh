@@ -332,7 +332,7 @@ for item in "${ITEMS[@]}"; do
   mkdir -p "$(dirname "${dst%/}")"
   rsync -a --delete "${SKIP[@]}" "$src" "$dst"
 done
-chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/agy-edit-guard" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md" "$HOME/.local/bin/hcme" "$HOME/.local/bin/typort-link" "$HOME/.local/bin/hcs-open"
+chmod +x "$HOME/.local/bin/agent-note" "$HOME/.local/bin/agy-edit-guard" "$HOME/.local/bin/artifact-site-mcp" "$HOME/.local/bin/artifact-md" "$HOME/.local/bin/hcme" "$HOME/.local/bin/typort-link" "$HOME/.local/bin/hcs-open" "$HOME/.local/bin/herdr-link"
 
 # Skills are laid out as `npx skills` installs them: one copy in ~/.agents/skills (paths.sh puts it
 # there), which Codex and the Antigravity CLI read, and a link to it in ~/.claude/skills for Claude Code.
@@ -434,6 +434,10 @@ herdr-shell/install-mac || echo "The shell layer for Herdr panes isn't all set u
 # over ssh, so `typort <file>` there, and ⌘-click on a file in a terminal (mods/my-typort), opens it
 # in Typort here. A launchd agent keeps it running, where Typort Desktop is set up.
 typort/install-mac || echo "typort-link isn't running (above)."
+
+# Links to Claude sessions (Copy link on an Overview card, herdr-resume://…): a small app that macOS
+# opens for them, "~/Applications/Herdr Links.app", which hands them to Herdr (mods/my-tabs/link.js).
+herdr-app/links/install-mac || echo "Herdr Links.app wasn't built (above): herdr-resume:// links won't open."
 
 # Small C helpers. The Command Line Tools' default SDK can be newer than its compiler; then an
 # older SDK that links is used.

@@ -1342,9 +1342,10 @@ def attached(session):
 
 
 def job_name(session):
-    """A background job's name, from Claude's record of it (~/.claude/jobs/<its short id>/)."""
+    """A background job's name, from Claude's record of it (jobs/<its short id>/ in Claude's config
+    folder: ~/.claude, or an account's own, see as_account)."""
     try:
-        with open(os.path.expanduser(f"~/.claude/jobs/{session[:8]}/state.json")) as f:
+        with open(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "jobs", session[:8], "state.json")) as f:
             state = json.load(f)
     except (OSError, ValueError):
         return None
@@ -1463,8 +1464,9 @@ def status(fields):
 # How each agent opens a session again, for resume_here: the real program, by name, as the core
 # starts it (Codex without the shell's codex function, which adds --no-daemon in hc terminals),
 # with the flags it was started with that its session should keep (KEEP: its mode, model, …).
+# Claude as the account it runs as (see as_account).
 RESUME = {
-    "claude": lambda sid, keep: ["claude", *keep, "--resume", sid],
+    "claude": lambda sid, keep: [*as_account(), *keep, "--resume", sid],
     "codex": lambda sid, keep: ["codex", "resume", "--no-daemon", *keep, sid],
     "agy": lambda sid, keep: ["agy", *keep, "--conversation", sid],
 }
@@ -1482,6 +1484,17 @@ KEEP = {
     "agy": {"--mode": True, "--model": True, "--effort": True, "--agent": True, "--add-dir": True,
             "--dangerously-skip-permissions": False},
 }
+
+
+def as_account():
+    """How to start this hook's Claude again: `claude`, or through `cswap run` for one that runs as
+    another account than the machine's login (/auth reopens a session that way). Its config folder
+    is then that account's own, <cswap's folder>/sessions/<slot>-<email>. As the machine's login,
+    such a session would stop at "This session belongs to another account". Herdr's Fork and
+    ⌘⇧T do the same (mods/my-pane/fork.js, mods/my-tabs/reopen.js), and the phone's hub."""
+    folder = os.environ.get("CLAUDE_CONFIG_DIR") or ""
+    slot = re.search(r"/(?:\.claude-swap-backup|claude-swap)/sessions/(\d+)-[^/]+/*$", folder)
+    return ["cswap", "run", slot[1], "--share-history", "--"] if slot else ["claude"]
 
 
 def kept_flags(agent, argv):

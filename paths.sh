@@ -34,6 +34,7 @@ ITEMS=(
   "agent-plugin/shared/artifact-md|$HOME/.local/bin/artifact-md"
   "agent-plugin/shared/hcme|$HOME/.local/bin/hcme"
   "herdr-app/bin/hcs-open|$HOME/.local/bin/hcs-open"
+  "herdr-app/links/herdr-link|$HOME/.local/bin/herdr-link"
   "typort/typort-link|$HOME/.local/bin/typort-link"
   "agent-plugin/codex/codex.sh|$HOME/.local/share/agent-note/codex.sh"
   # Pi's and omp's extension: agent-plugin/pi/add-agent-note.py links it into their folders.

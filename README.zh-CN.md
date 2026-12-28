@@ -69,7 +69,7 @@
 
 | 功能 | 作用与体验 |
 |---|---|
-| **Claude 会话级 / 整机账号切换** | `/auth <别名>` 仅切换当前会话及其 Subagent 使用的 `cswap` 账号（不影响同机其他会话）。Claude Code 约 2.1.347 起，Mod 改不了运行中会话的模型请求，`/auth` 就改成重开会话：在 hc 终端里，`reopen` 关掉会话，运行 `cswap run <槽位> --share-history -- --resume <会话 id>`，以该账号重新打开对话；Claude Code 接着问的信任目录、"Copy to … and continue"、Continue 由你自己点。不在 hc 终端里时，`/auth` 给出这条命令。这样换过号的会话，Herdr 照样认得：**Fork**、`⌘⇧T` 和 *Copy link* 都能用，分出的副本和重新打开的会话也用同一个账号。哪些版本不能原地切换，Mod 在每个版本的第一轮对话结束时自己判断。`/auth-all <别名>` 切换整机；`~/.claude/mods/accounts/signin` 一键补登缺失或过期账号（账号表存于仓库外的 `~/.config/claude-accounts/accounts.json`）。 |
+| **Claude 会话级 / 整机账号切换** | `/auth <别名>` 仅切换当前会话及其 Subagent 使用的 `cswap` 账号（不影响同机其他会话）。Claude Code 约 2.1.347 起，Mod 改不了运行中会话的模型请求，`/auth` 就改成重开会话：在 hc 终端里，`reopen` 关掉会话，运行 `cswap run <槽位> --share-history -- --resume <会话 id>`，以该账号重新打开对话；Claude Code 接着问的信任目录、"Copy to … and continue"、Continue 由你自己点。不在 hc 终端里时，`/auth` 给出这条命令。这样换过号的会话，Herdr 照样认得：**Fork**、`⌘⇧T`、*Copy link* 和手机上的 Fork、Restore 都能用，分出的副本和重新打开的会话也用同一个账号；电脑重启或崩溃后自动恢复的会话也一样。哪些版本不能原地切换，Mod 在每个版本的第一轮对话结束时自己判断。`/auth-all <别名>` 切换整机；`~/.claude/mods/accounts/signin` 一键补登缺失或过期账号（账号表存于仓库外的 `~/.config/claude-accounts/accounts.json`）。 |
 | **多端共用 Artifact 空间（`Yours`）与 `diagram-design`** | Claude（所有 `/auth` 账号）、Codex、`agy`、Pi 与 `omp` 通过 `~/.config/artifact-site`（不进仓库，`--remote` 以 `0600` 同步）读写同一个 [Yours (`artifact-site`)](https://github.com/lexmount/artifact-site) 作品库（我们自己部署的这个开源项目，地址和 token 都在 `~/.config/artifact-site` 里），同时禁用 Claude 内置的官方 `Artifact` 工具，换号不再丢失页面写权限。三个 agent 都照内置工具的做法发布：做完的、给别人看的东西，以及本来就是拿来看、拿来用的东西，不等你开口就发成私有页面并给出链接（规则照内置工具的发布策略，用我们自己的话写）。画图统一改用 [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design)（由 `install.sh` 通过 `npx skills` 装入 `~/.agents/skills/diagram-design` 并软链给 Claude 和 `agy`，顶替 Claude Code 内置的 `artifact-diagramming`）；Claude Code 自带的 `artifact-design` 改成同名 Yours 版供三端共用，同时通过 `skillOverrides` 关掉 `artifact-capabilities` 与内置 `artifact-diagramming`。配套 `artifact-md` 将 Markdown（GFM、提示框、Mermaid、KaTeX、代码高亮）一键渲染发布或同链接原位更新。 |
 | **Claude 快捷短命令** | `/ren`（`/rename`）、`/u`（`/usage`）、`/m`（`/model`）、`/st`（`/status`）敲空格即展开为完整命令，或直接回车执行。 |
 | **Antigravity (`agy`) 编辑护栏** | 通过 `PreToolUse` 钩子（`agy-edit-guard`）给 `agy` 补齐 Claude Code 的 `str_replace` 安全语义：`edit_file` 的 `Target` 必须唯一匹配（拦截静默全替），临时区（`/tmp`、`$TMPDIR`、agy 的 brain 目录、`~/.cache/workers`）之外已存在的非空文件禁止用 `write_file` 整文件覆写。它的放行规则（`add-permissions.py`）让 `hc`（包括 worker 汇报用的 `hc send … "$(cat <文件>)"`）、Yours（`artifact-site`、`artifact-md` 和 artifact-site MCP 工具）以及 hc-find、diagram-design 的脚本直接运行；改作品访问权限或删除作品仍要确认。 |
@@ -175,6 +175,7 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 | `herdr-app/mods/my-new-menu/`、`herdr-app/bin/hcs-open` | Herdr 标签栏 **+** 菜单的副本；以及命令版的 `hcs`（`hcs` shell 函数就是调用它）：在另一台 `hc` 机器的指定目录开一个 shell，可以先在那边启动一个程序，再连到当前 pane。在用 `hcs` 连到另一台机器 shell 的 pane 里，`⌘T`、`⌘D` / `⌘⇧D`、菜单里的 *Split* 和 *New tab*、**+** 菜单（终端、agent、worktree）、**Fork** 和 `⌘⇧W` 都通过它开，所以会开在那台机器的那个目录，和在那边直接开的 pane 一样。 |
 | `herdr-app/mods/agent-switcher/` | `⌃Tab` / `⌃⇧Tab` 最近窗格切换弹窗（展示最近 Prompt 与回复卡片）。 |
 | `herdr-app/mods/agent-deck-*` | Overview 总览面板，来自 [zztalker/herdr-agent-deck](https://github.com/zztalker/herdr-agent-deck)。 |
+| `herdr-app/links/` | 指向 Claude 会话的链接。Overview 卡片上的 *Copy link* 复制出 `herdr-resume://<机器>/<会话 id>`；在这台 Mac 的任何地方点它，Herdr 就跳到那个会话，会话已经关了就在新标签页里重新打开，目录和账号都不变。`install-mac` 生成 `~/Applications/Herdr Links.app` 来接收链接，其余由 `mods/my-tabs/link.js` 完成。不想要就删掉这个 app。 |
 
 ### 跨 Agent 钩子、Mod 与共享 Skill（`agent-plugin/`）
 
@@ -209,4 +210,4 @@ herdr-update-check --from 0.1.16 --to 0.1.17
 
 ## 致谢
 
-Project 图标来自 [Lucide](https://lucide.dev)（ISC 许可，见 `herdr-app/mods/my-projects/icons/LICENSE-lucide.txt`）。Overview 面板来自 zztalker 的 [herdr-agent-deck](https://github.com/zztalker/herdr-agent-deck)。浏览器交互模型基于 [Preact](https://preactjs.com)（MIT 许可，见 `docs/LICENSE-preact.txt`）。
+Project 图标来自 [Lucide](https://lucide.dev)（ISC 许可，见 `herdr-app/mods/my-projects/icons/LICENSE-lucide.txt`）。Overview 面板来自 zztalker 的 [herdr-agent-deck](https://github.com/zztalker/herdr-agent-deck)；打开会话链接的小程序参照了该项目的 `resume-link`（链接格式出自 Martin Krcho）。浏览器交互模型基于 [Preact](https://preactjs.com)（MIT 许可，见 `docs/LICENSE-preact.txt`）。

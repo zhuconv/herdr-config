@@ -1,0 +1,21 @@
+#!/bin/bash
+# herdr-link <herdr-resume://machine/session>: opens a link to a Claude session (Copy link on an
+# Overview card) in Herdr. "Herdr Links.app" (install-mac, beside this in the repo) runs it when such
+# a link is clicked; the tab bar's mod does the rest (mods/my-tabs/link.js). Herdr comes to the front
+# first, and is started when it isn't running: then its mods take a moment.
+link=${1-}
+herdr="$HOME/.local/bin/herdr-app"
+if ! [[ $link =~ ^herdr-resume://[A-Za-z0-9][A-Za-z0-9._-]*/[0-9A-Fa-f-]{36}/?$ ]]; then
+  echo "herdr-link: not a link to a session: ${link:0:200}" >&2
+  exit 2
+fi
+/usr/bin/open -b dev.herdr.app
+for _ in $(seq 60); do
+  if said=$("$herdr" do "my-tabs.link $link" 2>&1); then
+    echo "$(date '+%F %T') $link"
+    exit 0
+  fi
+  sleep 0.5
+done
+echo "herdr-link: Herdr didn't take it: $said" >&2
+exit 1

@@ -1,0 +1,44 @@
+#!/bin/bash
+# Builds "~/Applications/Herdr Links.app", which macOS opens for herdr-resume:// links (Copy link on
+# an Overview card): it has no window, and passes the link to ~/.local/bin/herdr-link. Built again
+# only when this script changed. Log: ~/Library/Logs/herdr-links.log. To remove it, delete the app.
+# After herdr-agent-deck's resume-link/install.sh (zztalker, Apache-2.0).
+set -euo pipefail
+app="$HOME/Applications/Herdr Links.app"
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+version=$(shasum -a 256 "$0" | cut -c1-16)
+plist="$app/Contents/Info.plist"
+if [ "$(/usr/libexec/PlistBuddy -c "Print :HerdrLinksVersion" "$plist" 2>/dev/null)" = "$version" ]; then
+  echo "Herdr Links.app is up to date: herdr-resume:// links open in Herdr."
+  exit 0
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cat >"$work/links.applescript" <<'EOF'
+on open location theURL
+  do shell script "\"$HOME/.local/bin/herdr-link\" " & quoted form of theURL & " >> \"$HOME/Library/Logs/herdr-links.log\" 2>&1 &"
+end open location
+
+on run
+  display dialog "Herdr Links opens links to Claude sessions (herdr-resume://…) in Herdr. There is nothing to do here." buttons {"OK"} default button 1 with title "Herdr Links"
+end run
+EOF
+new="$work/Herdr Links.app"
+osacompile -o "$new" "$work/links.applescript" 2>"$work/said" || { cat "$work/said" >&2; exit 1; }
+set_key() { # key, type, value
+  /usr/libexec/PlistBuddy -c "Set :$1 $3" "$new/Contents/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$1 $2 $3" "$new/Contents/Info.plist"
+}
+set_key CFBundleIdentifier string dev.herdr-config.links
+set_key HerdrLinksVersion string "$version"
+set_key LSUIElement bool true
+set_key CFBundleURLTypes array ""
+set_key CFBundleURLTypes:0 dict ""
+set_key CFBundleURLTypes:0:CFBundleURLName string "Link to a Claude session"
+set_key CFBundleURLTypes:0:CFBundleURLSchemes array ""
+set_key CFBundleURLTypes:0:CFBundleURLSchemes:0 string herdr-resume
+codesign --force --sign - "$new" >/dev/null 2>&1 || echo "Herdr Links.app couldn't be signed; links may still open."
+mkdir -p "$HOME/Applications" "$HOME/Library/Logs"
+if [ -e "$app" ]; then mv "$app" "$work/old.app"; fi
+mv "$new" "$app"
+"$lsregister" -f "$app"
+echo "Herdr Links.app is in ~/Applications: herdr-resume:// links open in Herdr."

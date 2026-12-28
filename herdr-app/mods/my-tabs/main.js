@@ -13,6 +13,7 @@ import { paneBox, rings, strips } from "./glow.js";
 import { Jobs, attachedTo, fromRecord, fromNote, matches } from "./jobs.js";
 import { Recent } from "./recent.js";
 import { openPeek } from "./peek.js";
+import { openLink } from "./link.js";
 import { paste, pasteImage, borrower } from "./paste.js";
 import { tabsOf, agentKeys, withBackground, tabProject, tabGroups, nthTab, replacement, dropZone, withDirColors, place, withGroup, shortPath, ownerOf, starters, attachedOf, hcsOpen, seenMirror, LOCAL_KEY, inBg, toastRings, nameOf } from "./projects.js";
 import { mergeLayout, swapOrder, localId } from "./layoutdoc.js";
@@ -155,6 +156,10 @@ export default class Tabs extends View {
           else if (c === "split-right" || c.startsWith("split-right ")) this.split("right", c.slice(12).trim() || null);
           else if (c === "split-down" || c.startsWith("split-down ")) this.split("down", c.slice(11).trim() || null);
           else if (c === "reopen") await this.reopen.reopen(cx);
+          // "link <herdr-resume://…>": a link to a session, clicked anywhere on this Mac (link.js). A
+          // task of its own, as its machine may take a moment.
+          else if (c.startsWith("link ")) cx.spawn(async () => openLink({ spaces, panes, terminals, machines, run, exec, notify, peek: openPeek }, c.slice(5))
+            .then((did) => console.log("my-tabs link", did), (err) => console.log("my-tabs link", String(err?.stack ?? err))));
           else if (c === "waiting" || c === "waiting away") this.goWaiting(cx, c === "waiting away");
           // "glow": the focused pane's halo, as after ⌘G.
           else if (c === "glow") this.glow(cx, focused()?.pane);

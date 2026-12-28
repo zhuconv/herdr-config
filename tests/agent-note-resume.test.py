@@ -84,6 +84,7 @@ class Records(unittest.TestCase):
         for argv in (["claude", "--resume", "11111111-2222-4333-8444-555555555555"],
                      ["codex", "resume", "--no-daemon", "019a0000-0000-7000-8000-000000000001"],
                      ["agy", "--mode", "auto", "--conversation", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"],
+                     ["cswap", "run", "6", "--share-history", "--", "--resume", "11111111-2222-4333-8444-555555555555"],
                      ["/bin/echo", "résumé ok", "with:colon,comma"]):
             frame = written(lambda: note.resume_report(argv, 4242))
             self.assertEqual(core_reads(frame, TOKEN, int(time.time())), {"pid": 4242, "argv": argv})
@@ -117,9 +118,10 @@ class Flags(unittest.TestCase):
 class ResumeHere(unittest.TestCase):
     def setUp(self):
         self.saved = {k: getattr(note, k) for k in ("via", "resume_report", "agent_process", "proc_argv")}
-        self.env = {k: os.environ.get(k) for k in ("OSC7577_TOKEN", "CLAUDE_JOB_DIR", "CLAUDE_CODE_ENTRYPOINT")}
+        self.env = {k: os.environ.get(k) for k in ("OSC7577_TOKEN", "CLAUDE_JOB_DIR", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR")}
         os.environ["OSC7577_TOKEN"] = TOKEN
         os.environ.pop("CLAUDE_JOB_DIR", None)
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
         os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
         self.calls, self.exact = [], None
         note.via = lambda: None
@@ -150,6 +152,22 @@ class ResumeHere(unittest.TestCase):
         self.assertTrue(note.resume_here("claude", "s1"))
         self.assertEqual(self.calls[-1], (["claude", "--resume", "s1"], 777))
 
+    def test_as_its_account(self):
+        # /auth reopened it with `cswap run`: it comes back as that account, not as the machine's login.
+        self.exact = ["/home/me/.local/bin/claude", "--model", "opus", "-n", "shop-api", "--resume", "old"]
+        for folder in ("/Users/me/.claude-swap-backup/sessions/12-me_example.com", "/home/me/.local/share/claude-swap/sessions/12-me_example.com/"):
+            os.environ["CLAUDE_CONFIG_DIR"] = folder
+            self.assertTrue(note.resume_here("claude", "s1"))
+            self.assertEqual(self.calls[-1], (["cswap", "run", "12", "--share-history", "--", "--model", "opus", "--resume", "s1"], 777))
+        self.exact = ["codex", "--no-daemon"]  # a Codex that Claude started has its folder too
+        self.assertTrue(note.resume_here("codex", "s2"))
+        self.assertEqual(self.calls[-1], (["codex", "resume", "--no-daemon", "s2"], 777))
+        self.exact = ["claude"]
+        for folder in ("", "/Users/me/.claude", "/srv/sessions/12-config"):  # the machine's login, a folder of your own
+            os.environ["CLAUDE_CONFIG_DIR"] = folder
+            self.assertTrue(note.resume_here("claude", "s1"))
+            self.assertEqual(self.calls[-1], (["claude", "--resume", "s1"], 777))
+
     def test_silent(self):
         self.assertFalse(note.resume_here("claude", ""))  # no session yet
         os.environ["CLAUDE_CODE_ENTRYPOINT"] = "sdk-cli"  # claude -p, the Agent SDK
@@ -169,6 +187,25 @@ class ResumeHere(unittest.TestCase):
         del os.environ["OSC7577_TOKEN"]  # a terminal from an older core
         self.assertFalse(note.resume_here("claude", "s1"))
         self.assertEqual(self.calls, [])
+
+
+class JobName(unittest.TestCase):
+    def test_in_the_folder_claude_runs_with(self):
+        sid, saved = "0e1f2a3b-1111-4222-8333-444455556666", {k: os.environ.get(k) for k in ("HOME", "CLAUDE_CONFIG_DIR")}
+        home = pathlib.Path(tempfile.mkdtemp())
+        own = home / ".claude-swap-backup/sessions/6-me_example.com"
+        for folder, name in ((home / ".claude", "of-the-login"), (own, "of-the-account")):
+            (folder / "jobs/0e1f2a3b").mkdir(parents=True)
+            (folder / "jobs/0e1f2a3b/state.json").write_text('{"sessionId": "%s", "name": "%s"}' % (sid, name))
+        try:
+            os.environ["HOME"] = str(home)
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            self.assertEqual(note.job_name(sid), "of-the-login")
+            os.environ["CLAUDE_CONFIG_DIR"] = str(own)
+            self.assertEqual(note.job_name(sid), "of-the-account")
+        finally:
+            for k, v in saved.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
 
 if __name__ == "__main__":
