@@ -10,11 +10,12 @@
 // several agents and every other tab keep a plain tab name.
 //
 // hc's send is no guard for the box: it waits for a draft a person is typing, but after a minute
-// of quiet it pastes behind it and sends both. So the screen is read first (boxEmpty).
+// of quiet it pastes behind it and sends both. So the screen is read first (free).
 
 // omp's "π <state> <icon> <CODE>: <name>" and Pi's "π - <name> - <folder>": projects.js OMP_HEAD,
 // OMP_CARD and piName.
 import { OMP_HEAD, OMP_CARD, piName } from "./projects.js";
+import { PAINT, typedOnly } from "./typed.js";
 
 const WAIT = 30 * 60 * 1000; // a busy agent, or one with a draft in its box, is waited for this long
 const POLL = 3000;
@@ -95,9 +96,10 @@ export function ompBoxOf(screen) {
 
 /** Whether the box shows and holds nothing. A new box shows a hint, which isn't a draft: Claude's
  *  example (`Try "…"`), agy's mode ("Auto mode: edits & safe commands auto-approved (shift+tab to
- *  cycle)"), Codex's CODEX_HINTS. Codex's box has no rules: it is its last › line among the
- *  screen's last lines (a dialog or menu hides it, and marks its rows with › too), as my-pane's
- *  fork.js reads it. */
+ *  cycle)"), Codex's CODEX_HINTS; other words of an agent's own (a suggestion, a hint cut short)
+ *  are left out of the screen first (typed.js). Codex's box has no rules: it is its last › line
+ *  among the screen's last lines (a dialog or menu hides it, and marks its rows with › too), as
+ *  my-pane's fork.js reads it. */
 export function boxEmpty(screen, app = null) {
   if (app === "pi") {
     const box = piBoxOf(screen);
@@ -201,9 +203,10 @@ export class Namer {
         let why = "busy";
         if (p.status === "idle" || p.status === "done") {
           const screen = await this.read(terminal);
+          const free = screen !== null && (await this.free(terminal, screen, p.app));
           if (!still()) return;
           if (screen === null) why = null; // couldn't look: try again
-          else if (!boxEmpty(screen, p.app)) why = "draft";
+          else if (!free) why = "draft";
           else if (await this.send(terminal, renameLine(p.app, clean))) {
             if (await shows()) return void this.follow(id, name);
             // A new agy has no conversation until its first input, which that /rename was: again.
@@ -239,15 +242,29 @@ export class Namer {
     }
   }
 
+  // Whether nobody typed anything in the box: it's empty, or its words are the agent's own (typed.js;
+  // not Pi or omp, whose only hints ompBoxOf knows). When it can't be looked at, they count as typed.
+  async free(terminal, screen, app) {
+    if (boxEmpty(screen, app)) return true;
+    if (app === "pi" || app === "omp") return false;
+    try {
+      const r = await this.h.exec("python3", ["-I", "-c", PAINT, terminal], { timeout: 10000 });
+      return r.code === 0 && boxEmpty(typedOnly(r.stdout), app);
+    } catch {
+      return false;
+    }
+  }
+
   // Types the line if the agent is idle. One that finished while nobody looked stays "done" in
   // hc until it hears you looked (Herdr may call it idle already), and hc's guard then refuses:
   // its box was just read empty, so it gets the line without the guard. hc exits 0 once it has
-  // typed; its "started" says whether a turn began, which a /rename never does.
+  // typed; its "started" says whether a turn began, which a /rename never does. A refusal is on
+  // stderr.
   async send(terminal, text) {
     const go = async (guard) => {
       const r = await this.h.exec("/bin/sh", ["-c", SEND, "sh", terminal, text, ...(guard ? [guard] : [])], { timeout: 90000 });
       let out = null;
-      try { out = JSON.parse(r.stdout); } catch {}
+      try { out = JSON.parse(r.stdout || r.stderr); } catch {}
       return { ok: r.code === 0, done: out?.error?.kind === "status_mismatch" && / is done, /.test(out.error.message ?? "") };
     };
     try {

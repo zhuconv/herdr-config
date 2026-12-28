@@ -198,8 +198,9 @@ export function ompBoxOf(screen) {
 
 /** Whether the agent's box shows on this screen and holds nothing, so a line typed now is the
  *  only thing sent. An empty box may show a hint: agy's mode ("Auto mode: … (shift+tab to
- *  cycle)"), Claude's example (`Try "…"`), Codex's CODEX_HINTS. Codex's box is its last › line
- *  among the screen's last lines (a dialog or menu hides it, and marks its rows with › too). */
+ *  cycle)"), Claude's example (`Try "…"`), Codex's CODEX_HINTS; one a narrow pane cuts short is
+ *  left out of the screen first (typed.js). Codex's box is its last › line among the screen's
+ *  last lines (a dialog or menu hides it, and marks its rows with › too). */
 export function boxReady(kind, screen) {
   if (kind === "pi") return piBoxOf(screen)?.trim() === "";
   if (kind === "omp" && ompBoxOf(screen) !== null) return ompBoxOf(screen) === "";
@@ -214,9 +215,9 @@ export function boxReady(kind, screen) {
   return s === "" || /^Try "[^"\n]*"$/.test(s) || /^[\w-]+ mode: [^\n]*\(shift\+tab to cycle\)$/.test(s);
 }
 
-/** How many times agy's answer to /fork shows on this screen. */
+/** How many times agy's answer to /fork shows on this screen (a narrow pane breaks it over two rows). */
 export function forks(screen) {
-  return String(screen ?? "").split("\n").filter((l) => /^\s*(?:⎿\s*)?Forked conversation\b/.test(l)).length;
+  return (String(screen ?? "").match(/^\s*(?:⎿\s*)?Forked\s+conversation\b/gm) ?? []).length;
 }
 
 /** Whether agy's answer to a /rename on this screen gave this name. */

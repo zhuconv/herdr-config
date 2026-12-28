@@ -15,6 +15,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home, layout, hc, exec, notify, terminals } from "herdr";
 import { agentOf, claudeIn, FIND, SAVED, codexTitleName, pick, keptFlags, forkArgv, forkSteps, boxReady, forks, renamedTo, noted, elsewhere, remoteArgv, shown, hcsOpen } from "./fork.js";
+import { PAINT, typedOnly } from "./typed.js";
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -198,7 +199,7 @@ async function readyFor(cx, terminal, kind) {
     if (!pane) return null;
     if (agentOf(pane) === kind && pane.status !== "working") {
       const text = await screen(terminal);
-      if (boxReady(kind, text)) return text;
+      if (boxReady(kind, text) || boxReady(kind, await typed(terminal, kind))) return text;
     }
     await cx.sleep(500);
   }
@@ -226,6 +227,16 @@ async function took(cx, terminal, step, before, typing) {
 
 async function screen(terminal) {
   try { return String(JSON.parse((await hc(["read", terminal, "--json"])).stdout || "{}").text ?? ""); } catch { return ""; }
+}
+
+// The screen without the agent's own words: in a narrow pane, as a copy's often is, agy and Codex cut
+// their hint short (typed.js). "" when it can't be had, or for Pi and omp, whose hints fork.js knows.
+async function typed(terminal, kind) {
+  if (kind === "pi" || kind === "omp") return "";
+  try {
+    const r = await exec("python3", ["-I", "-c", PAINT, terminal], { timeout: 10000 });
+    return r.code === 0 ? typedOnly(r.stdout) : "";
+  } catch { return ""; }
 }
 
 // Types one line and presses enter, as a person would, never as a message from an hc terminal
