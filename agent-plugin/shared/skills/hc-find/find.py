@@ -98,7 +98,7 @@ def pi_kind(k):
 
 # omp titles its terminal "π <state> <icon> <CODE>: <name>"; Pi "π - <name> - <folder>", or
 # "π - <folder>" while the session has no name (as Herdr's mods read them, my-projects model.js).
-OMP_HEAD = re.compile(r"^(?:\S+ )?π(?:: | \S(?: |$)|$)")
+OMP_HEAD = re.compile(r"^(?:\S+ )?π(?:: | [>:!\\|/\-\u2800-\u28ff\u25cb\u25cf\u25d0-\u25d3](?: |$)| |$)")
 OMP_CARD = re.compile(r"^[^\x00-\x7f\s]{1,8} [A-Z0-9]{1,8}: (?=\S)")
 
 

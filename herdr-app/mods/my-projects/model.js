@@ -658,10 +658,11 @@ export function duration(ms) {
 
 // oh-my-pi (omp) reports "π <state> <session name>": a spinner frame, ">" (your turn), "!"
 // (needs you) or ":" for the state, "π: <name>" with the state turned off, and maybe its
-// tui.titlePrefix marker before the π. A name omp generated, or carded after a /rename, reads
-// "<icon> <CODE>: <name>" (omp's utils/title-card.ts). Herdr shows the state itself, so only
-// the name stays. my-pane and agent-deck-overview carry a copy of these two.
-export const OMP_HEAD = /^(?:\S+ )?π(?:: | \S(?: |$)|$)/u;
+// tui.titlePrefix marker before the π. Herdr's shown_title() drops a braille frame after π
+// ("π ⡆ …" → "π …"), leaving no state token before the name or card. A name omp generated, or
+// carded after a /rename, reads "<icon> <CODE>: <name>" (omp's utils/title-card.ts). Herdr shows
+// the state itself, so only the name stays. my-pane and agent-deck-overview carry a copy.
+export const OMP_HEAD = /^(?:\S+ )?π(?:: | [>:!\\|/\-\u2800-\u28ff\u25cb\u25cf\u25d0-\u25d3](?: |$)| |$)/u;
 export const OMP_CARD = /^[^\x00-\x7f\s]{1,8} [A-Z0-9]{1,8}: (?=\S)/u;
 
 // Pi reports "π - <session name> - <folder>", or "π - <folder>" while the session has no name

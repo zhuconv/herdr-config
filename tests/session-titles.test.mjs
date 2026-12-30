@@ -33,6 +33,9 @@ for (const file of ['my-projects/model.js', 'my-tabs/projects.js', 'my-agents/pr
   test(`${file}: an oh-my-pi (omp) session's name leaves out omp's π, state and card`, () => {
     const omp = { key: 'omp', name: 'oh-my-pi', agent: true };
     assert.equal(nameOf(agent('π ⡆ 󰈉 PARSER: parser-cleanup', omp), automatic), 'parser-cleanup', 'working, carded after /rename');
+    assert.equal(nameOf(agent('π 󰍂 LOGIN: oauth-flow', omp), automatic), 'oauth-flow', 'working after Herdr shown_title dropped braille');
+    assert.equal(nameOf(agent('π parser-cleanup', omp), automatic), 'parser-cleanup', 'working without card after shown_title dropped braille');
+    assert.equal(nameOf(agent('π a quick fix', omp), automatic), 'a quick fix', 'one-letter word after shown_title dropped braille');
     assert.equal(nameOf(agent('π > 🧪 FLAKY: Fix flaky park tests', omp), automatic), 'Fix flaky park tests', 'your turn');
     assert.equal(nameOf(agent('π ! parser-cleanup', omp), automatic), 'parser-cleanup', 'needs you, no card');
     assert.equal(nameOf(agent('π : parser-cleanup', omp), automatic), 'parser-cleanup', 'static working mark');
@@ -40,8 +43,10 @@ for (const file of ['my-projects/model.js', 'my-tabs/projects.js', 'my-agents/pr
     assert.equal(nameOf(agent('🔵 π > parser-cleanup', omp), automatic), 'parser-cleanup', 'a tui.titlePrefix marker');
     assert.equal(nameOf(agent('π ○ 👨‍💻 Z3: pair session', omp), automatic), 'pair session', 'an emoji sequence as the icon');
     assert.equal(nameOf(agent('π > πr² area', omp), automatic), 'πr² area', 'a name that starts with π keeps it');
+    assert.equal(nameOf(agent('π πr² area', omp), automatic), 'πr² area', 'a name starting with π after shown_title');
     assert.equal(nameOf(agent('Fix: the parser', omp), automatic), 'Fix: the parser', 'no icon: not a card');
     assert.equal(nameOf(agent('π >', omp), automatic), 'oh-my-pi', 'no name yet: the program');
+    assert.equal(nameOf(agent('π', omp), automatic), 'oh-my-pi', 'no name yet after shown_title');
     assert.equal(nameOf(agent('omp', omp), automatic), 'oh-my-pi');
     assert.equal(nameOf(agent('π > 🧪 FLAKY: Fix', claude), automatic), 'π > 🧪 FLAKY: Fix', 'only omp titles change');
   });

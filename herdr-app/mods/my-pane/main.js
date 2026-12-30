@@ -45,7 +45,7 @@ function folder(cwd) {
 }
 
 // oh-my-pi's "π <state> <icon> <CODE>: <name>": a copy of my-projects/model.js OMP_HEAD and OMP_CARD.
-const OMP_HEAD = /^(?:\S+ )?π(?:: | \S(?: |$)|$)/u;
+const OMP_HEAD = /^(?:\S+ )?π(?:: | [>:!\\|/\-\u2800-\u28ff\u25cb\u25cf\u25d0-\u25d3](?: |$)| |$)/u;
 const OMP_CARD = /^[^\x00-\x7f\s]{1,8} [A-Z0-9]{1,8}: (?=\S)/u;
 // Pi's "π - <name> - <folder>" ("π - <folder>" before it has a name): a copy of my-projects/model.js piName.
 function piName(title) {
