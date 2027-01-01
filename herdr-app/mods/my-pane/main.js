@@ -14,7 +14,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home, layout, hc, exec, notify, terminals } from "herdr";
-import { agentOf, claudeIn, FIND, SAVED, codexTitleName, pick, keptFlags, forkArgv, forkSteps, boxReady, forks, renamedTo, noted, elsewhere, remoteArgv, shown, hcsOpen } from "./fork.js";
+import { agentOf, agyIn, AGY_FORK, agyForked, claudeIn, FIND, SAVED, codexTitleName, pick, forkName, keptFlags, forkArgv, forkSteps, boxReady, forks, renamedTo, noted, elsewhere, remoteArgv, shown, hcsOpen } from "./fork.js";
 import { PAINT, typedOnly } from "./typed.js";
 
 // Match the first visible tab frame, including the active child of a stack.
@@ -110,6 +110,7 @@ async function startFork(p, cx, place) {
   const got = JSON.parse((await hc(["get", follow ? shows.address : p.terminal, "--json"])).stdout || "{}");
   const fg = got.foreground ?? {};
   if (kind === "claude") return forkClaude(p, got, fg, where);
+  if (kind === "agy") return forkAgy(p, got, fg, where);
   const at = noted(got.labels);
   const before = new Set(panes().filter((x) => x.tab === p.tab).map((x) => x.terminal));
   if (at?.host) {
@@ -156,6 +157,28 @@ async function forkClaude(p, got, fg, where) {
   const r = await exec("/bin/sh", ["-c", FIND, "sh", "", "", away.session], { on, timeout: 15000 });
   const found = pick(r.stdout, away.session) ?? { session: away.session, cwd: null, name: null };
   openBeside(p, remoteArgv(away.host, forkArgv({ ...found, name: sessionName(p) ?? found.name }), found.cwd ?? away.cwd), where.here, where);
+  return null;
+}
+
+// Antigravity's copy, forked and named before its pane opens (fork.js AGY_FORK): `agy acp` makes
+// the new conversation database (on the compute node over ssh when the pane only shows one there),
+// and annotations/<copy>.pbtxt gives it `<name> (fork)`. If the fork fails, no pane opens at all,
+// so two panes never end up sharing the parent's conversation id.
+async function forkAgy(p, got, fg, where) {
+  const at = noted(got.labels);
+  const alt = !at?.host ? agyIn(fg.argv) : null;
+  if (!at?.session && !alt) return "Antigravity hasn't said which conversation this is yet. Send it a message, then fork.";
+  const on = where.via ?? machineOf(p.terminal);
+  const dir = at?.cwd || (!at?.host && fg.cwd) || where.here;
+  const r = await exec("python3", ["-c", AGY_FORK, at?.session ?? "-", alt ?? "", dir ?? "", forkName(sessionName(p)) ?? "", at?.host ?? ""], { on, timeout: 50000 });
+  const copy = agyForked(r.stdout);
+  if (r.code !== 0 || !copy || copy === at?.session || copy === alt) {
+    const why = String(r.stderr ?? "").trim().split("\n").pop() || `exit ${r.code}`;
+    if (why === "NO_SAVED") return "Antigravity hasn't said which conversation this is yet. Send it a message, then fork.";
+    return `Antigravity couldn't fork the conversation${at?.host ? ` on ${at.host}` : on ? ` on ${on}` : ""}: ${why}`;
+  }
+  if (at?.host) openBeside(p, remoteArgv(at.host, forkArgv({ kind: "agy", session: copy, flags: [] }), at.cwd), where.here, where);
+  else openBeside(p, forkArgv({ kind: "agy", session: copy, flags: keptFlags("agy", fg.argv) }), dir, where);
   return null;
 }
 

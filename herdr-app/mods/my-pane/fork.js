@@ -4,10 +4,9 @@
 // - Claude: `claude --resume <session> --fork-session -n "<name> (fork)"`.
 // - Codex: `codex fork <thread>`, which copies the thread's name too; `/rename <name> (fork)` is
 //   typed into the copy once its box shows.
-// - agy: `agy --conversation <id>` opens the conversation itself, then `/fork` typed into it moves
-//   it to a copy, as agy advises ("Conversation already open … Use /fork to continue here
-//   separately"), and `/rename <name> (fork)` names the copy. Nothing is renamed before agy says
-//   "Forked conversation.": until then the copy still shows the conversation itself.
+// - agy: `agy acp` (`session/fork`) copies the conversation before the new pane opens and writes
+//   `<name> (fork)` to `annotations/<copy>.pbtxt`, so `agy --conversation <copy>` starts on the
+//   copy under its own name from the beginning (and a failed fork opens no pane at all).
 // - Pi: `pi --fork <session>`, a new session in the conversation's folder; `/name <name> (fork)` is
 //   typed into the copy once its box shows.
 // - omp: `omp --fork <session>`; `/rename <name> (fork)` is typed into the copy (omp cards the name
@@ -138,10 +137,11 @@ export function keptFlags(kind, argv) {
 // The command that starts the copy: { kind, session, name, flags, account } → argv. Claude's copy is
 // named as it starts (unnamed, it would take the session's own name), and runs as the account its
 // session runs as: as another one, it stops at "This session belongs to another account" first.
-// Codex's and agy's are named once they run (forkSteps). Codex's runs its session itself
-// (--no-daemon), so the hook labels its pane and the copy can be forked in turn. It also skips
-// Codex's check for a newer Codex: while one is out, Codex starts with a menu (update now, skip)
-// instead of its box, so the copy would never be named.
+// agy's session is already the forked copy's id, its title written to annotations/<copy>.pbtxt
+// before the pane opens (AGY_FORK). Codex's, Pi's and omp's are named once they run (forkSteps).
+// Codex's runs its session itself (--no-daemon), so the hook labels its pane and the copy can be
+// forked in turn. It also skips Codex's check for a newer Codex: while one is out, Codex starts
+// with a menu (update now, skip) instead of its box, so the copy would never be named.
 export function forkArgv(found) {
   const flags = found.flags ?? [];
   if (found.kind === "codex") return ["codex", "fork", "--no-daemon", "-c", "check_for_update_on_startup=false", ...flags, found.session];
@@ -152,27 +152,33 @@ export function forkArgv(found) {
   return [...claude, "--resume", found.session, "--fork-session", ...(name ? ["-n", name] : []), ...flags];
 }
 
-// What is typed into the copy once it runs, in order, each once its box shows empty: agy's /fork,
-// then the copy's name for Codex, agy, Pi (/name) and omp (none without a name to give). `took`
-// says how a line shows it took: "forked" (agy answers "Forked conversation."), "named" (the
-// copy's title, or agy's answer, shows the name).
+// What is typed into the copy once it runs, in order, each once its box shows empty: the copy's
+// name for Codex, Pi (/name) and omp (none without a name to give; Claude's and agy's copies are
+// named before they start). `took` says how a line shows it took.
 export function forkSteps(kind, name) {
   const fork = forkName(name);
-  const rename = fork && kind !== "claude" ? [{ line: `${kind === "pi" ? "/name" : "/rename"} ${fork}`, took: "named", name: fork }] : [];
-  return kind === "agy" ? [{ line: "/fork", took: "forked" }, ...rename] : rename;
+  return fork && kind !== "claude" && kind !== "agy"
+    ? [{ line: `${kind === "pi" ? "/name" : "/rename"} ${fork}`, took: "named", name: fork }]
+    : [];
 }
 
 /** A border of an agent's box; Claude's top one may carry the session's name: "──── api-fix ─". */
 const RULE = /^\s*─{4,}.*─\s*$/;
+/** What agy 1.6 runs in the background has a strip of its own under the box, and a rule under that:
+ *  "  ● [03:59:48] cron (every 20 minutes) running". */
+const STRIP = /^\s*●\s+\[\d\d:\d\d:\d\d\]/;
+/** Lists agy 1.6 draws under its box (rewind, models), which take the keys while the box stays. */
+const UNDER_LIST = /^\s*Rewind Conversation\b|^Keyboard: .*\bNavigate\b/;
 
 /** What Claude's or agy's input box holds on this screen, without its ❯ or > (as my-tabs
- *  rename.js reads it): the lines between the last two rules, the first starting with ❯ or >.
- *  null when no box shows (a menu, a dialog). */
+ *  rename.js reads it): the lines between the last two rules (but for agy's strip), the first
+ *  starting with ❯ or >. null when no box shows (a menu, a dialog, a list under it). */
 export function boxOf(screen) {
   const lines = String(screen ?? "").split("\n");
   const rules = [];
-  for (let i = lines.length - 1; i >= 0 && rules.length < 2; i--) if (RULE.test(lines[i])) rules.push(i);
-  if (rules.length < 2) return null;
+  for (let i = lines.length - 1; i >= 0 && rules.length < 3; i--) if (RULE.test(lines[i])) rules.push(i);
+  if (rules.length < 2 || lines.slice(rules[0] + 1).some((l) => UNDER_LIST.test(l))) return null;
+  if (rules.length > 2 && STRIP.test(lines[rules[1] + 1] ?? "")) rules.shift();
   const inner = lines.slice(rules[1] + 1, rules[0]);
   if (!/^\s*[❯>]/.test(inner[0] ?? "")) return null;
   return inner.join("\n").replace(/^\s*[❯>]\s?/, "");
@@ -227,6 +233,165 @@ export function renamedTo(screen, name) {
 
 const ID = /^[0-9a-f][0-9a-f-]{7,}$/i;
 const HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
+const AGY_RESUME = /^(?:--conversation|--resume|-r)$/;
+
+// The conversation an agy command line resumes (`agy --conversation <id>`, `--resume`, `-r`), for a
+// resumed pane whose title command hasn't noted it yet; null for any other command line.
+export function agyIn(argv) {
+  if (!Array.isArray(argv) || !argv.length) return null;
+  const at = argv.findIndex((a, i) => i < 2 && String(a).split("/").pop() === "agy");
+  if (at < 0) return null;
+  for (let i = at + 1; i < argv.length; i++) {
+    const a = String(argv[i]);
+    if (a === "-i" || a === "--prompt-interactive" || a.startsWith("--prompt-interactive=")) break;
+    const [flag, val] = a.split(/=(.*)/s);
+    const id = val !== undefined && AGY_RESUME.test(flag) ? val : AGY_RESUME.test(a) ? String(argv[++i] ?? "") : "";
+    if (ID.test(id)) return id;
+  }
+  return null;
+}
+
+// Forks an agy conversation headlessly before any new pane opens, through `agy acp` (JSON-RPC
+// `initialize`, then `session/fork`), and writes the copy's title to annotations/<copy>.pbtxt,
+// where agy and its title hook read it from the start.
+// $1: source conversation id (or "-"); $2: fallback id from argv (or ""); $3: folder; $4: title;
+// $5: compute-node host (or ""), reached over ssh so agy never runs on a cluster's login node.
+// Prints "AGY_FORK\t<new id>" once conversations/<new id>.db is on disk; exits non-zero (with
+// "NO_SAVED" when neither source id has a database yet) so a failed fork never opens a pane on the
+// parent conversation.
+export const AGY_FORK = String.raw`import re, subprocess, sys
+BODY = r'''import atexit, json, os, re, shutil, signal, subprocess, sys
+
+def fail(msg, code=1):
+    sys.stderr.write(str(msg).strip() + "\n")
+    sys.exit(code)
+
+sid, alt, cwd, title = (sys.argv[1:5] + ["", "", "", ""])[:4]
+isid = lambda t: re.fullmatch(r"[0-9A-Fa-f][0-9A-Fa-f-]{7,}", t or "") is not None
+root = os.path.expanduser("~/.gemini/antigravity-cli")
+sid = next((t for t in (sid, alt) if isid(t) and os.path.isfile(os.path.join(root, "conversations", t + ".db"))), "")
+if not sid:
+    fail("NO_SAVED", 2)
+
+agy = shutil.which("agy") or next((p for p in (
+    os.path.expanduser("~/.local/bin/agy"),
+    os.path.expanduser("~/.npm-global/bin/agy"),
+    "/opt/homebrew/bin/agy",
+    "/usr/local/bin/agy",
+) if os.access(p, os.X_OK)), None)
+if not agy:
+    fail("agy isn't installed here")
+
+work = os.path.expanduser(cwd) if cwd else ""
+if not work or not os.path.isdir(work):
+    work = os.path.expanduser("~")
+
+if hasattr(signal, "SIGALRM"):
+    signal.signal(signal.SIGALRM, lambda *_: fail("agy acp timed out"))
+    signal.alarm(45)
+
+drop = ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "OSC7577_TOKEN",
+        "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_LS_ADDRESS",
+        "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_AGENT_ID")
+env = dict((k, v) for k, v in os.environ.items() if k not in drop)
+p = subprocess.Popen([agy, "acp"], cwd=work, env=env,
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+atexit.register(lambda: p.poll() is None and p.kill())
+
+def ask(rid, method, params):
+    p.stdin.write((json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) + "\n").encode("utf-8"))
+    p.stdin.flush()
+    while True:
+        line = p.stdout.readline()
+        if not line:
+            err = (p.stderr.read() or b"").decode("utf-8", "replace").strip()
+            fail(err.splitlines()[-1] if err else ("agy acp closed before " + method))
+        try:
+            msg = json.loads(line.decode("utf-8", "replace"))
+        except ValueError:
+            continue
+        if isinstance(msg, dict) and msg.get("id") == rid:
+            if "error" in msg:
+                e = msg["error"]
+                fail(e.get("message") if isinstance(e, dict) and e.get("message") else (e or (method + " failed")))
+            return msg.get("result") if isinstance(msg.get("result"), dict) else {}
+
+init = ask(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+caps = init.get("agentCapabilities") or init.get("agent_capabilities") or {}
+sc = caps.get("sessionCapabilities") or caps.get("session_capabilities") or {}
+if not isinstance(sc, dict) or "fork" not in sc:
+    fail("agy here is too old for session/fork; run: agy update")
+
+res = ask(2, "session/fork", {"sessionId": sid, "cwd": work})
+copy = str(res.get("sessionId") or res.get("session_id") or "").strip()
+try:
+    p.stdin.close()
+    p.wait(timeout=5)
+except Exception:
+    p.kill()
+
+copy_db = os.path.join(root, "conversations", copy + ".db") if isid(copy) else ""
+if not isid(copy) or copy == sid or not os.path.isfile(copy_db):
+    fail("agy did not create a separate conversation database")
+
+def pbtxt(s):
+    out = ['"']
+    for b in bytearray(s.encode("utf-8")):
+        if b == 34: out.append('\\"')
+        elif b == 92: out.append('\\\\')
+        elif b == 10: out.append('\\n')
+        elif b == 13: out.append('\\r')
+        elif b == 9: out.append('\\t')
+        elif 32 <= b <= 126: out.append(chr(b))
+        else: out.append("\\%03o" % b)
+    out.append('"')
+    return "".join(out)
+
+title = " ".join(title.split())
+if title:
+    ann_dir = os.path.join(root, "annotations")
+    os.makedirs(ann_dir, exist_ok=True)
+    ann = os.path.join(ann_dir, copy + ".pbtxt")
+    field = "title:" + pbtxt(title)
+    raw = ""
+    if os.path.isfile(ann):
+        try:
+            with open(ann, encoding="utf-8", errors="replace") as fh:
+                raw = fh.read()
+        except OSError:
+            raw = ""
+    if re.search(r'\btitle\s*:\s*"(?:\\.|[^"\\])*"', raw):
+        text = re.sub(r'\btitle\s*:\s*"(?:\\.|[^"\\])*"', lambda _: field, raw, count=1)
+    else:
+        text = field + ("  " + raw if raw.strip() else "\n")
+    with open(ann + ".tmp", "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(ann + ".tmp", ann)
+
+sys.stdout.write("AGY_FORK\t" + copy + "\n")
+'''
+sid, alt, cwd, title, host = (sys.argv[1:6] + ["", "", "", "", ""])[:5]
+if host:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", host):
+        sys.stderr.write("invalid host\n")
+        sys.exit(1)
+    sq = lambda s: "'" + str(s).replace("'", "'\\''") + "'"
+    cmd = "python3 - " + " ".join(sq(x) for x in (sid, alt, cwd, title))
+    r = subprocess.run(["ssh", "-o", "StrictHostKeyChecking=accept-new", host, cmd], input=BODY.encode("utf-8"))
+    sys.exit(r.returncode)
+exec(BODY, {"__name__": "__main__"})
+`;
+
+// AGY_FORK's output → the new conversation's id, or null (ignoring any login banner before it).
+export function agyForked(out) {
+  for (const line of String(out ?? "").split("\n")) {
+    if (line.startsWith("AGY_FORK\t")) {
+      const id = line.slice(9).trim();
+      if (ID.test(id)) return id;
+    }
+  }
+  return null;
+}
 
 // The conversation the hook (agent-plugin/shared/agent-note) says the pane shows, from its labels
 // note.session, note.cwd and note.host: { session, cwd, host }. host: null when it runs on the

@@ -25,6 +25,8 @@ const rule = (name = '') => `${E}[0m${E}[38;5;7m${'─'.repeat(30)}${name && ` $
 const paint = (...rows) => [`\x18${E}[!p${E}[H${E}[2J$ claude`, rule(), '❯ an old draft', rule(), `${E}[?1049h${E}[!p${E}[H${rows[0]}`, ...rows.slice(1)].join('\r\n');
 const claude = (...box) => paint(`${E}[1mDone.${E}[0m`, '', rule('api-fix'), ...box, rule(), `  ${faint('Opus 5.6 │ ')}web-app`);
 const agy = (...box) => paint('  hello there.', '', `${E}[0m${E}[38;5;8m${'─'.repeat(42)}${E}[0m`, ...box, `${E}[0m${E}[38;5;8m${'─'.repeat(42)}${E}[0m`, `Gemini Carbon ${faint('│')} web-app`);
+const agyStrip = (...box) => paint('  hello there.', '', `${E}[0m${E}[38;5;8m${'─'.repeat(42)}${E}[0m`, ...box, `${E}[0m${E}[38;5;8m${'─'.repeat(42)}${E}[0m`, `  ● ${faint('[03:33:45]')} sleep 60 ${faint('running')}`, `${E}[0m${E}[38;5;8m${'─'.repeat(42)}${E}[0m`, `Gemini Carbon ${faint('│')} web-app`);
+const agyList = (...under) => paint('  hello there.', '', `${E}[0m${E}[38;5;8m${'─'.repeat(42)}${E}[0m`, agyBox(''), `${E}[0m${E}[38;5;8m${'─'.repeat(42)}${E}[0m`, ...under);
 const agyBox = (s) => `${E}[0m${E}[38;5;12m> ${E}[0m${s}`;
 const gray = (s) => `${E}[38;5;8m${s}${E}[0m`;
 const ON = `${E}[38;2;248;248;242m${E}[48;2;65;67;78m`; // Codex's box is a band of its own colour
@@ -48,6 +50,10 @@ const CASES = [
   ['borders drawn faint', 'claude-code', paint('Done.', faint('─'.repeat(30)), `❯\xa0${faint('yes')}`, faint('─'.repeat(30)), '  web-app'), true, false],
   ["agy's mode, cut short", 'antigravity', agy(agyBox(gray('Auto mode: edits & safe commands aut...'))), true, false],
   ["agy's mode, whole", 'antigravity', agy(agyBox(gray('Plan mode: research & plan only (shift+tab to cycle)'))), true, true],
+  ["agy's background strip under an empty box", 'antigravity', agyStrip(agyBox(gray('Auto mode: edits & safe commands aut...'))), true, false],
+  ["agy's background strip under a draft", 'antigravity', agyStrip(agyBox('half a thought')), false, false],
+  ["agy's rewind list under the box", 'antigravity', agyList('  Rewind Conversation', faint('Keyboard: ↑↓ Navigate · Enter Select')), false, false],
+  ["agy's model list under the box", 'antigravity', agyList('  Select Model', faint('Keyboard: ↑↓ Navigate · Esc Cancel')), false, false],
   ['typed in agy', 'antigravity', agy(agyBox('Auto mode: edits')), false, false],
   ['typed in agy, two rows', 'antigravity', agy(agyBox(''), '  second line'), false, false],
   ["Codex's hint, cut short", 'codex', codex('Ask Codex to do', true), true, false],

@@ -95,13 +95,14 @@ function drawn(paint) {
   });
 }
 
-/** The screen this paint shows, without its agent's own words. A box's borders and Claude's or agy's
- *  mark stay however they are drawn (Claude's is faint while it works). */
+/** The screen this paint shows, without its agent's own words. A box's borders, agy's strip and
+ *  list footers under it, and Claude's or agy's mark stay however they are drawn (Claude's is
+ *  faint while it works). */
 export function typedOnly(paint) {
   const s = String(paint ?? "");
   // A full-screen program's paint starts with the screen it hides.
   return drawn(s.slice(s.lastIndexOf("\x1b[?1049h") + 1)).map(({ line, look }) => {
-    if (/^\s*─{4,}.*─\s*$/.test(line)) return line;
+    if (/^\s*(?:─{4,}.*─\s*$|●\s+\[\d\d:\d\d:\d\d\]|Rewind Conversation\b|Keyboard: .*\bNavigate\b)/.test(line)) return line;
     const mark = line.match(/^\s*[❯>]/)?.[0] ?? "";
     const own = mark.endsWith(">") ? /[fg]/ : /f/; // agy's mark
     return mark + line.slice(mark.length).split("").filter((_, i) => !own.test(look[mark.length + i])).join("");

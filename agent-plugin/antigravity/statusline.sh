@@ -120,14 +120,15 @@ parsed=$(printf '%s' "$input" | jq -r '
       $mname,
       (.model.effort // .effort // ""),
       (
-        if (.context_window.used_percentage != null) then
-          (.context_window.used_percentage | round)
-        elif ((.context_window.context_window_size // 0) > 0 and .context_window.current_usage != null) then
-          ((((.context_window.current_usage.input_tokens // 0)
-            + (.context_window.current_usage.cache_creation_input_tokens // 0)
-            + (.context_window.current_usage.cache_read_input_tokens // 0)) * 100)
-           / .context_window.context_window_size | floor)
-        else 0 end
+        # Use the full model capacity. The built-in used_percentage tracks auto-compaction.
+        .context_window as $ctx
+        | ($ctx.context_window_size // 0) as $size
+        | $ctx.current_usage as $usage
+        | if $size > 0 and $usage != null then
+            ((($usage.input_tokens // 0)
+              + ($usage.cache_creation_input_tokens // 0)
+              + ($usage.cache_read_input_tokens // 0)) * 100 / $size | round)
+          else 0 end
       ),
       (.workspace.current_dir // .cwd // ""),
       (.vcs.branch // ""),

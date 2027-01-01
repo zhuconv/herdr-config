@@ -55,15 +55,21 @@ export function soleNamer(panes, tabId) {
 
 /** A border of the agent's box; Claude's top one may carry the session's name: "──── api-fix ─". */
 const RULE = /^\s*─{4,}.*─\s*$/;
+/** What agy 1.6 runs in the background has a strip of its own under the box, and a rule under that:
+ *  "  ● [03:59:48] cron (every 20 minutes) running". */
+const STRIP = /^\s*●\s+\[\d\d:\d\d:\d\d\]/;
+/** Lists agy 1.6 draws under its box (rewind, models), which take the keys while the box stays. */
+const UNDER_LIST = /^\s*Rewind Conversation\b|^Keyboard: .*\bNavigate\b/;
 
 /** What the input box holds on this screen, without its ❯ (Claude) or > (agy) (as the phone
- *  hub's stuck.js reads it): the lines between the last two rules, the first of them starting
- *  with ❯ or >. null when no box shows (a menu, a dialog). */
+ *  hub's box.js reads it): the lines between the last two rules (but for agy's strip), the first
+ *  of them starting with ❯ or >. null when no box shows (a menu, a dialog, a list under it). */
 export function boxOf(screen) {
   const lines = String(screen ?? "").split("\n");
   const rules = [];
-  for (let i = lines.length - 1; i >= 0 && rules.length < 2; i--) if (RULE.test(lines[i])) rules.push(i);
-  if (rules.length < 2) return null;
+  for (let i = lines.length - 1; i >= 0 && rules.length < 3; i--) if (RULE.test(lines[i])) rules.push(i);
+  if (rules.length < 2 || lines.slice(rules[0] + 1).some((l) => UNDER_LIST.test(l))) return null;
+  if (rules.length > 2 && STRIP.test(lines[rules[1] + 1] ?? "")) rules.shift();
   const inner = lines.slice(rules[1] + 1, rules[0]);
   if (!/^\s*[❯>]/.test(inner[0] ?? "")) return null;
   return inner.join("\n").replace(/^\s*[❯>]\s?/, "");
